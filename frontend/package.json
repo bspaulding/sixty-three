@@ -8,11 +8,8 @@
   },
   "devDependencies": {
     "elm": "^0.19.1-6",
-    "elm-test": "^0.19.1-revision15",
+    "elm-test": "0.19.1-revision18",
     "vite": "^7.3.8",
-    "vite-plugin-elm": "^3.0.1"
-  },
-  "overrides": {
-    "cross-spawn": "^7.1.2"
+    "vite-plugin-elm": "^4.2.0"
   }
 }
