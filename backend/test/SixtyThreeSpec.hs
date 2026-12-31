@@ -18,6 +18,8 @@ import System.Random
 import Test.Hspec
 import Test.Hspec.QuickCheck
 import Test.QuickCheck
+import Test.QuickCheck.Gen (unGen)
+import Test.QuickCheck.Random (mkQCGen)
 import Prelude (foldl, head, print, putStrLn)
 
 playGame :: [(Player, GameAction)] -> GameState
@@ -846,40 +848,7 @@ spec = do
               ]
         length . getTricks <$> play (firstTrick ++ secondTrick) `shouldBe` Right 2
 
-    it "happy path game" $ do
-      let dealt = reducer initialGameState (getDealer initialGameState, Deal)
-      state1 <- playHappyPathRound dealt
-      getTotalScore state1 `shouldBe` (47, -25)
-      getGameOver state1 `shouldBe` False
-
-      state2 <- playHappyPathRound state1
-      getTotalScore state2 `shouldBe` (22, 24)
-      getGameOver state2 `shouldBe` False
-
-      state3 <- playHappyPathRound state2
-      getTotalScore state3 `shouldBe` (28, 81)
-      getGameOver state3 `shouldBe` False
-
-      state4 <- playHappyPathRound state3
-      getTotalScore state4 `shouldBe` (60, 112)
-      getGameOver state4 `shouldBe` False
-
-      state5 <- playHappyPathRound state4
-      getTotalScore state5 `shouldBe` (66, 169)
-      getGameOver state5 `shouldBe` False
-
-      state6 <- playHappyPathRound state5
-      getTotalScore state6 `shouldBe` (129, 169)
-      getGameOver state6 `shouldBe` False
-
-      -- TODO: Maybe auto-play the last round? This might be weird for users.
-      state7 <- playHappyPathRound state6
-      getTotalScore state7 `shouldBe` (166, 195)
-      getGameOver state7 `shouldBe` False
-
-      state8 <- playHappyPathRound state7
-      getTotalScore state8 `shouldBe` (227, 197)
-      getGameOver state8 `shouldBe` True
+    it "plays random full games to completion" prop_full_game
 
     it "disallows any actions if the game is over" $ property prop_game_over
 
@@ -933,60 +902,6 @@ spec = do
 
 -- game playing helper functions
 
-playHappyPathRound initialState = do
-  getBiddingComplete initialState `shouldBe` False
-  let theDealer = dealer initialState
-  let actions = [(enumNext theDealer, BidPass), ((enumNext . enumNext) theDealer, BidPass), ((enumNext . enumNext . enumNext) theDealer, BidPass), (theDealer, PickTrump Hearts)]
-  let state = playGameFrom initialState actions
-  getBiddingComplete state `shouldBe` True
-  getCurrentPlayer state `shouldBe` theDealer
-
-  -- we've each got 12 cards before discarding
-  length (getHand PlayerOne state) `shouldBe` if theDealer == PlayerOne then 17 else 12
-  length (getHand PlayerTwo state) `shouldBe` if theDealer == PlayerTwo then 17 else 12
-  length (getHand PlayerThree state) `shouldBe` if theDealer == PlayerThree then 17 else 12
-  length (getHand PlayerFour state) `shouldBe` if theDealer == PlayerFour then 17 else 12
-  getKitty state `shouldBe` []
-
-  let stateDiscarded = playAllDiscards state
-  getAllPlayersDiscarded stateDiscarded `shouldBe` True
-
-  -- we've each got 6 cards after discarding
-  length (getHand PlayerOne stateDiscarded) `shouldBe` 6
-  length (getHand PlayerTwo stateDiscarded) `shouldBe` 6
-  length (getHand PlayerThree stateDiscarded) `shouldBe` 6
-  length (getHand PlayerFour stateDiscarded) `shouldBe` 6
-
-  -- sidebar here...
-  let state4 = playTrickRound stateDiscarded
-  -- after one round of plays, each player should have one less card in their hands
-  length (getHand PlayerOne state4) `shouldBe` 5
-  length (getHand PlayerTwo state4) `shouldBe` 5
-  length (getHand PlayerThree state4) `shouldBe` 5
-  length (getHand PlayerFour state4) `shouldBe` 5
-  let expectedTrick =
-        Map.fromList
-          [ (PlayerOne, getNextCardToPlay (trump stateDiscarded) $ getHand PlayerOne stateDiscarded)
-          , (PlayerTwo, getNextCardToPlay (trump stateDiscarded) $ getHand PlayerTwo stateDiscarded)
-          , (PlayerThree, getNextCardToPlay (trump stateDiscarded) $ getHand PlayerThree stateDiscarded)
-          , (PlayerFour, getNextCardToPlay (trump stateDiscarded) $ getHand PlayerFour stateDiscarded)
-          ]
-  getTricks state4 `shouldBe` [expectedTrick]
-
-  -- ok let's start from zero and play all the tricks
-  let state5 = playAllTricks stateDiscarded
-
-  let scores = snd <$> getLastRound state5
-  let totalScore = foldl (+) 0 <$> Map.elems <$> scores
-  totalScore `shouldBe` Just 63
-
-  -- assert round was reset and ready for next
-  getDealer state5 `shouldBe` enumNext (dealer initialState)
-  getCurrentPlayer state5 `shouldBe` enumNext (enumNext (dealer initialState))
-  getCardInPlay PlayerOne state5 `shouldBe` Nothing
-
-  return state5
-
 -- play a trick turn, the current player simply plays the first card in their hand
 getNextCardToPlay :: Maybe Suit -> [Card] -> Card
 getNextCardToPlay maybeTrump hand = Prelude.head $ trumpCards ++ notTrumpCards
@@ -1024,3 +939,170 @@ playDiscard state player =
 playAllDiscards :: GameState -> GameState
 playAllDiscards state =
   foldl playDiscard state players
+
+-- Random full games
+--
+-- The test player below only ever makes legal moves, and picks among them at
+-- random. All of its choices, and the deals, come from a single seed.
+
+data RoundLog = RoundLog
+  { logDealer :: !Player,
+    logOpener :: !Player,
+    logHandsAfterShedding :: !(Map Player [Card]),
+    logScores :: !(Map Player Integer)
+  }
+
+-- The rounds in the order played, and the state after the last one.
+data GameLog = GameLog ![RoundLog] !GameState
+
+-- Far more rounds than the player above needs to reach 200.
+maxRounds :: Int
+maxRounds = 200
+
+prop_full_game :: Property
+prop_full_game = forAll (choose (minBound, maxBound)) (checkGame . replayGame)
+
+-- Pass a failing seed to this to see the same game again.
+replayGame :: Int -> Either String GameLog
+replayGame seed = unGen (randomGame (mkStdGen seed)) (mkQCGen seed) 30
+
+checkGame :: Either String GameLog -> Property
+checkGame (Left failure) = counterexample failure False
+checkGame (Right (GameLog rounds end)) =
+  conjoin
+    [ counterexample "the points taken in a round do not add up to 63" $
+        map (sum . Map.elems . logScores) rounds === map (const 63) rounds,
+      counterexample "a player does not hold six cards after shedding" $
+        map (map length . Map.elems . logHandsAfterShedding) rounds
+          === map (const [6, 6, 6, 6]) rounds,
+      counterexample "the deal did not pass to the left after each round" $
+        map logDealer rounds
+          === take (length rounds) (List.iterate enumNext (dealer initialGameState)),
+      counterexample "bidding did not open to the left of the dealer" $
+        map logOpener rounds === map (enumNext . logDealer) rounds,
+      counterexample ("the game ended without a team at 200: " <> show (getTotalScore end)) $
+        uncurry max (getTotalScore end) >= 200
+    ]
+
+randomGame :: StdGen -> Gen (Either String GameLog)
+randomGame gen =
+  either (pure . Left) (playRounds maxRounds []) $
+    reducerSafe initialGameState {g = gen} (dealer initialGameState, Deal)
+
+playRounds :: Int -> [RoundLog] -> GameState -> Gen (Either String GameLog)
+playRounds roundsLeft played state
+  | getGameOver state = pure (Right (GameLog (reverse played) state))
+  | roundsLeft == 0 = pure (Left ("the game did not end in " <> show maxRounds <> " rounds"))
+  | otherwise =
+    playRound state `andThen` \(logged, following) ->
+      playRounds (roundsLeft - 1) (logged : played) following
+
+-- The move limits only guard against a player or game that makes no progress.
+playRound :: GameState -> Gen (Either String (RoundLog, GameState))
+playRound dealt =
+  playUntil 100 getBiddingComplete chooseBid dealt
+    `andThen` playUntil 1 (isJust . getTrump) chooseTrump
+    `andThen` playUntil 200 getAllPlayersDiscarded chooseShed
+    `andThen` \shed ->
+      playUntil 24 isScored choosePlay shed `andThen` \end ->
+        pure $ case getLastRound end of
+          Nothing -> Left "the round was not scored"
+          Just (_, scores) -> Right (RoundLog (dealer dealt) (getCurrentPlayer dealt) (hands shed) scores, end)
+  where
+    isScored state = length (previousRounds state) > length (previousRounds dealt)
+
+andThen :: Gen (Either e a) -> (a -> Gen (Either e b)) -> Gen (Either e b)
+andThen step continue = step >>= either (pure . Left) continue
+
+-- Makes moves until done, failing on the first one the game rejects.
+playUntil ::
+  Int ->
+  (GameState -> Bool) ->
+  (GameState -> Gen (Maybe (Player, GameAction))) ->
+  GameState ->
+  Gen (Either String GameState)
+playUntil movesLeft done chooseMove state
+  | done state = pure (Right state)
+  | movesLeft == 0 = pure (Left ("no progress, stuck at " <> show state))
+  | otherwise = chooseMove state >>= maybe noMove apply
+  where
+    noMove = pure (Left ("no legal move at " <> show state))
+    apply move = case reducerSafe state move of
+      Left err -> pure (Left (show move <> " was rejected: " <> err))
+      Right moved -> playUntil (movesLeft - 1) done chooseMove moved
+
+-- Mostly passes and small raises: high bids usually fail, and a game full of
+-- failed bids takes a very long time to reach 200.
+chooseBid :: GameState -> Gen (Maybe (Player, GameAction))
+chooseBid state =
+  Just . (,) (getCurrentPlayer state)
+    <$> frequency
+      ( [(60, pure BidPass), (1, pure (Bid 126))]
+          <> [(35, Bid <$> choose (lowest, min 63 (lowest + 5))) | lowest <= 63]
+          <> [(4, Bid <$> choose (lowest, 63)) | lowest <= 63]
+      )
+  where
+    lowest = maybe 25 ((+ 1) . snd) (getBid state)
+
+-- Half the time picks the longest suit, so that holding more than six trump,
+-- and so passing, comes up often.
+chooseTrump :: GameState -> Gen (Maybe (Player, GameAction))
+chooseTrump state =
+  Just . (,) player . PickTrump <$> oneof [elements suits, pure longest]
+  where
+    player = getCurrentPlayer state
+    held = getKitty state <> getHand player state
+    trumpCount suit = length (filter (isTrump suit) held)
+    longest = List.maximumBy (comparing trumpCount) suits
+
+-- Any player with too many cards may go next, in any order.
+chooseShed :: GameState -> Gen (Maybe (Player, GameAction))
+chooseShed state =
+  case (getTrump state, filter isOverfull players) of
+    (Just t, overfull@(_ : _)) -> do
+      player <- elements overfull
+      let choices = shedOptions t (getHand player state)
+      if null choices
+        then pure Nothing
+        else Just . (,) player <$> frequency choices
+    _ -> pure Nothing
+  where
+    isOverfull player = length (getHand player state) > 6
+
+-- The legal ways to shed cards: discard any that are worth nothing, or pass
+-- excess trump, the joker only along with the ace. Discards are favoured so
+-- that partners do not pass the same cards back and forth for long.
+shedOptions :: Suit -> [Card] -> [(Int, Gen GameAction)]
+shedOptions t hand =
+  [(3, GameAction.Discard <$> someOf maxDiscards discardable) | maxDiscards > 0]
+    <> [(1, PassCards <$> someOf maxPasses passable) | maxPasses > 0]
+  where
+    discardable = filter ((== 0) . cardScore t) hand
+    maxDiscards = min (length hand - 6) (length discardable)
+    hasAce = FaceCard t Ace `elem` hand
+    passable = filter (\card -> isTrump t card && (hasAce || card /= Joker)) hand
+    maxPasses = length (filter (isTrump t) hand) - 6
+
+-- Between one and n of the cards, chosen at random.
+someOf :: Int -> [Card] -> Gen [Card]
+someOf n cards = take <$> choose (1, n) <*> Test.QuickCheck.shuffle cards
+
+choosePlay :: GameState -> Gen (Maybe (Player, GameAction))
+choosePlay state =
+  case legalPlays state (getHand player state) of
+    [] -> pure Nothing
+    legal -> Just . (,) player . Play <$> elements legal
+  where
+    player = getCurrentPlayer state
+
+-- Trump must be led to the first trick, and followed when led, by anyone who
+-- has some.
+legalPlays :: GameState -> [Card] -> [Card]
+legalPlays state hand
+  | mustPlayTrump && not (null trumpCards) = trumpCards
+  | otherwise = hand
+  where
+    trumpCards = filter (isTrumpMaybe (getTrump state)) hand
+    isFirstLead = null (cardsInPlay state) && null (getTricks state)
+    trumpWasLed = maybe False (isTrumpMaybe (getTrump state)) (firstCardPlayed state)
+    mustPlayTrump = isFirstLead || trumpWasLed
