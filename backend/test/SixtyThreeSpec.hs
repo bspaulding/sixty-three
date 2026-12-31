@@ -228,8 +228,35 @@ spec = do
       getBiddingComplete initialGameState `shouldBe` False
 
   describe "dealing" $ do
+    let redeal state = reducerSafe state (dealer state, Deal)
+    let alreadyDealt = Left "Cards have already been dealt this round."
+    let dealt = playGame [(dealer initialGameState, Deal)]
+    let trumpPicked = playGameFrom dealt [(PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+
     it "cannot redeal if game in progress!" $ do
-      pending
+      let underWay =
+            [ dealt,
+              reducer dealt (PlayerOne, Bid 25),
+              trumpPicked,
+              playAllDiscards trumpPicked,
+              playTrickRound (playAllDiscards trumpPicked)
+            ]
+      mapM_ (\state -> redeal state `shouldBe` alreadyDealt) underWay
+
+    it "cannot redeal when one player has run out of cards" $ do
+      let state = trumpPicked {hands = Map.delete PlayerOne (hands trumpPicked)}
+      redeal state `shouldBe` alreadyDealt
+
+    it "deals the first round when the game is initialized" $ do
+      let state = initializer (mkStdGen 0) ["abcd", "efgh", "ijkl", "mnop"]
+      map length . Map.elems . hands <$> state `shouldBe` Right [12, 12, 12, 12]
+      (state >>= redeal) `shouldBe` alreadyDealt
+
+    it "deals the next round when a round finishes" $ do
+      let state = playAllTricks (playAllDiscards trumpPicked)
+      length (previousRounds state) `shouldBe` 1
+      map length (Map.elems (hands state)) `shouldBe` [12, 12, 12, 12]
+      redeal state `shouldBe` alreadyDealt
 
   describe "bidding" $ do
     it "can configure a minimum bid" $ do
