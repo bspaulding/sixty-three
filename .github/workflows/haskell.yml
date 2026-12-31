@@ -13,6 +13,8 @@ jobs:
     - uses: actions/checkout@v2
     - uses: haskell-actions/setup@v2
       with:
+        # Keep in step with the resolver in backend/stack.yaml. If they differ,
+        # Stack downloads its own copy of the resolver's GHC.
         ghc-version: '9.10.3'
         enable-stack: true
         stack-version: 'latest'
@@ -20,19 +22,14 @@ jobs:
     - name: Cache
       uses: actions/cache@v4
       env:
-        cache-name: cache-cabal
+        cache-name: cache-stack-v2
       with:
         path: ~/.stack
         key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('**/*.cabal') }}-${{ hashFiles('**/stack.yaml.lock') }}
+        # No broader fallbacks: older caches contain a ~/.stack/config.yaml
+        # that sets allow-newer, which would silently apply it again.
         restore-keys: |
           ${{ runner.os }}-build-${{ env.cache-name }}-
-          ${{ runner.os }}-build-
-          ${{ runner.os }}-
-    - name: Set user level stack config
-      run: |
-          mkdir -p ~/.stack
-          touch ~/.stack/config.yaml
-          echo 'allow-newer: true' > ~/.stack/config.yaml
     - name: Build
       run: cd backend && stack build
     - name: Run tests
