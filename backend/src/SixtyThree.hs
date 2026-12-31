@@ -280,15 +280,18 @@ reducerSafe state (player, action)
                 else if not (any (card ==) (Map.findWithDefault [] player (hands state)))
                   then Left "You cannot play a card that is not in your hand."
                   else Left "You cannot play a card right now!"
-    PickTrump suit ->
-      let newHand = kitty state ++ Map.findWithDefault [] player (hands state)
-       in Right
-            state
-              { trump = Just suit,
-                kitty = [],
-                hands = Map.insert player newHand (hands state),
-                playerInControl = player
-              }
+    PickTrump suit
+      | not (getBiddingComplete state) -> Left "Bidding is not over yet."
+      | isJust (trump state) -> Left "Trump has already been selected."
+      | otherwise ->
+        let newHand = kitty state ++ Map.findWithDefault [] player (hands state)
+         in Right
+              state
+                { trump = Just suit,
+                  kitty = [],
+                  hands = Map.insert player newHand (hands state),
+                  playerInControl = player
+                }
     _ -> Right state
   | playerInControl state /= player = Left "It is not your turn!"
   | otherwise = Right state

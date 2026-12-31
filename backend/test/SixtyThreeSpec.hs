@@ -303,6 +303,32 @@ spec = do
 
       reducerSafe state (PlayerThree, PickTrump Spades) `shouldBe` Left "It is not your turn!"
 
+    it "cannot pick trump before anyone has bid" $ do
+      let state = playGame [(dealer initialGameState, Deal)]
+
+      reducerSafe state (PlayerOne, PickTrump Spades) `shouldBe` Left "Bidding is not over yet."
+
+    it "cannot pick trump while bidding is still open" $ do
+      let actions = [(dealer initialGameState, Deal), (PlayerOne, Bid 25), (PlayerTwo, BidPass), (PlayerThree, BidPass)]
+      let state = playGame actions
+      getCurrentPlayer state `shouldBe` PlayerFour
+
+      reducerSafe state (PlayerFour, PickTrump Spades) `shouldBe` Left "Bidding is not over yet."
+
+    it "can pick trump after winning with double 63" $ do
+      let actions = [(dealer initialGameState, Deal), (PlayerOne, Bid 25), (PlayerTwo, Bid 126)]
+      let state = playGame actions
+
+      getTrump <$> reducerSafe state (PlayerTwo, PickTrump Spades) `shouldBe` Right (Just Spades)
+
+    it "cannot pick trump a second time" $ do
+      let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+      let state = playGame actions
+      getTrump state `shouldBe` Just Hearts
+
+      reducerSafe state (PlayerFour, PickTrump Spades) `shouldBe` Left "Trump has already been selected."
+      reducerSafe state (PlayerFour, PickTrump Hearts) `shouldBe` Left "Trump has already been selected."
+
   describe "discarding" $ do
     it "cannot discard a trump worth points, if you must discard trump" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
