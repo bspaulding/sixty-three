@@ -456,6 +456,23 @@ spec = do
         getBid <$> reducerSafe nextRound (opener, Bid 25) `shouldBe` Right (Just (opener, 25))
         reducerSafe nextRound (opener, BidPass) `shouldSatisfy` either (const False) (const True)
 
+  describe "passing cards" $ do
+    let trumpPicked = playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+    let pass cards = reducerSafe trumpPicked (PlayerFour, PassCards cards)
+    let notHeld = Left "You can only pass cards in your hand."
+    -- anything but the joker, which has a rule of its own
+    let ownCard = head $ filter (/= Joker) (getHand PlayerFour trumpPicked)
+    let opponentsCard = head $ filter (/= Joker) (getHand PlayerOne trumpPicked)
+
+    it "cannot pass a card another player holds" $ do
+      pass [opponentsCard] `shouldBe` notHeld
+
+    it "cannot pass an unheld card along with a held one" $ do
+      pass [ownCard, opponentsCard] `shouldBe` notHeld
+
+    it "cannot pass the same card twice in one request" $ do
+      pass [ownCard, ownCard] `shouldBe` Left "You cannot pass the same card more than once."
+
   describe "discarding" $ do
     it "cannot discard a trump worth points, if you must discard trump" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
