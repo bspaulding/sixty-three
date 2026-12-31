@@ -90,6 +90,11 @@ addToRoom roomId connId s =
 moveClientToRoom :: RoomId -> ConnId -> ServerState a -> ServerState a
 moveClientToRoom roomId connId s = addToRoom roomId connId (removeFromLobby connId s)
 
+-- An emptied room keeps its entry and its game state, and can still be joined,
+-- so its id is not free for reuse.
+isRoomIdTaken :: RoomId -> ServerState a -> Bool
+isRoomIdTaken roomId s = Map.member roomId (rooms s) || Map.member roomId (stateByRoom s)
+
 getRoomId :: ConnId -> ServerState a -> Maybe RoomId
 getRoomId connId state = Map.lookup connId (roomIdByConnId state)
 
@@ -120,7 +125,7 @@ serverStateReducer :: (a -> ConnId -> action -> Either String a) -> (StdGen -> [
 serverStateReducer roomReducer roomStateInitializer g s connId r =
   case r of
     CreateRoom ->
-      let roomId = fst $ makeRoomId g
+      let roomId = fst $ makeUnusedRoomId (`isRoomIdTaken` s) g
           nextState = moveClientToRoom roomId connId s
           msgs = [(connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId nextState))]
        in Right (nextState, msgs)

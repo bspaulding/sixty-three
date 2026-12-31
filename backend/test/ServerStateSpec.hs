@@ -6,6 +6,7 @@ import SocketRequest
 import SocketResponse
 import System.Random
 import Test.Hspec
+import Util
 
 data TestAction = Update | MakeError
 
@@ -43,6 +44,24 @@ spec = do
 
         let msgs = snd <$> result
         msgs `shouldBe` Right [(connId, SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown")]))]
+
+      -- The generator for seed 1 draws "lcbg" first.
+      let firstId = fst (makeRoomId g)
+      let createdRoomId initialState = getRoomId connId . fst <$> reducer initialState connId SocketRequest.CreateRoom
+      let nextId = fst (makeRoomId (snd (makeRoomId g)))
+
+      it "draws again when a room already has the id" $ do
+        let initialState = moveClientToRoom firstId "other" newServerState
+        createdRoomId initialState `shouldBe` Right (Just nextId)
+
+      it "leaves the existing room untouched when the id is taken" $ do
+        let initialState = moveClientToRoom firstId "other" newServerState
+        let result = reducer initialState connId SocketRequest.CreateRoom
+        getRoomConnIds firstId . fst <$> result `shouldBe` Right ["other"]
+
+      it "does not reuse the id of an emptied room that still has game state" $ do
+        let initialState = setStateInRoom firstId (initialRoomState []) newServerState
+        createdRoomId initialState `shouldBe` Right (Just nextId)
 
     describe "JoinRoom" $ do
       let request = SocketRequest.JoinRoom "LCBG"
