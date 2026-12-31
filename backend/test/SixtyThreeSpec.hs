@@ -804,9 +804,47 @@ spec = do
       let cardThreePlayed = reducerSafe cardTwoPlayed (PlayerTwo, Play cardThree)
       cardThreePlayed `shouldBe` Left "You cannot play off trump if trump was lead."
 
-    it "have no trump left but lead with trump" $ do
-      -- TODO: irl you would just discard and not play any further, this reveals to all that you have no trump
-      pendingWith "this appears to be covered by chance in the happy path game"
+    describe "a player with no trump left" $ do
+      -- Hearts are trump, PlayerFour leads, and PlayerOne holds only clubs.
+      let start =
+            initialGameState
+              { trump = Just Hearts,
+                playerInControl = PlayerFour,
+                hands =
+                  Map.fromList
+                    [ (PlayerFour, map (FaceCard Hearts) [Nine, Three, Four]),
+                      (PlayerOne, map (FaceCard Clubs) [Nine, Two, Three]),
+                      (PlayerTwo, map (FaceCard Hearts) [King, Six, Seven]),
+                      (PlayerThree, map (FaceCard Hearts) [Two, Eight, Ten])
+                    ]
+              }
+      let play actions = foldl (\s action -> s >>= (`reducerSafe` action)) (Right start) actions
+      let firstTrick =
+            [ (PlayerFour, Play (FaceCard Hearts Nine)),
+              (PlayerOne, Play (FaceCard Clubs Nine)),
+              (PlayerTwo, Play (FaceCard Hearts King)),
+              (PlayerThree, Play (FaceCard Hearts Two))
+            ]
+
+      it "may play another suit when trump is led" $
+        getCardInPlay PlayerOne <$> play (take 2 firstTrick) `shouldBe` Right (Just (FaceCard Clubs Nine))
+
+      it "completes the trick, which is scored as usual" $ do
+        let finished = play firstTrick
+        let trick = Map.fromList [(PlayerFour, FaceCard Hearts Nine), (PlayerOne, FaceCard Clubs Nine), (PlayerTwo, FaceCard Hearts King), (PlayerThree, FaceCard Hearts Two)]
+        getTricks <$> finished `shouldBe` Right [trick]
+        cardsInPlay <$> finished `shouldBe` Right Map.empty
+        getCurrentPlayer <$> finished `shouldBe` Right PlayerTwo
+        scoreTricks Hearts . getTricks <$> finished `shouldBe` Right (Map.fromList [(PlayerTwo, 35)])
+
+      it "keeps playing in the next trick" $ do
+        let secondTrick =
+              [ (PlayerTwo, Play (FaceCard Hearts Six)),
+                (PlayerThree, Play (FaceCard Hearts Eight)),
+                (PlayerFour, Play (FaceCard Hearts Three)),
+                (PlayerOne, Play (FaceCard Clubs Two))
+              ]
+        length . getTricks <$> play (firstTrick ++ secondTrick) `shouldBe` Right 2
 
     it "happy path game" $ do
       let dealt = reducer initialGameState (getDealer initialGameState, Deal)
