@@ -743,7 +743,7 @@ spec = do
       reducerSafe state (PlayerFour, Play notYourCard)
         `shouldBe` Left "You cannot play a card that is not in your hand."
 
-    it "cannot play a card if you already have a card in play" $ do
+    it "cannot play a second card in a trick because the turn has passed on" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
       let state = playAllDiscards $ playGame actions
       let card = Prelude.head $ getHand PlayerFour state
@@ -754,10 +754,7 @@ spec = do
       -- now try to play another card
       let card2 = Prelude.head $ getHand PlayerFour state1
       card2 /= card `shouldBe` True
-      let state2 = reducer state1 (PlayerFour, Play card2)
-      getCardInPlay PlayerFour state2 `shouldBe` Just card
-      getHand PlayerFour state2 `shouldSatisfy` any (card /=)
-      getHand PlayerFour state2 `shouldSatisfy` any (card2 ==)
+      reducerSafe state1 (PlayerFour, Play card2) `shouldBe` Left "It is not your turn!"
 
     it "playing a card puts it in play and removes it from your hand" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
