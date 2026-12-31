@@ -54,7 +54,7 @@ app stateM roomStateReducer roomStateInitializer = websocketsOr defaultConnectio
               Just socketRequest -> do
                 print socketRequest
                 modifyMVar_ stateM $ \state -> do
-                  stdGen <- getStdGen
+                  stdGen <- newStdGen
                   case serverStateReducer roomStateReducer roomStateInitializer stdGen (serverState state) connId socketRequest of
                     Left err -> do
                       sendError conn err
