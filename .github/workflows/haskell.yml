@@ -17,22 +17,8 @@ jobs:
         enable-stack: true
         stack-version: 'latest'
 
-    - name: Cache
-      uses: actions/cache@v4
-      env:
-        cache-name: cache-cabal
-      with:
-        path: ~/.stack
-        key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('**/*.cabal') }}-${{ hashFiles('**/stack.yaml.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-build-${{ env.cache-name }}-
-          ${{ runner.os }}-build-
-          ${{ runner.os }}-
-    - name: Set user level stack config
-      run: |
-          mkdir -p ~/.stack
-          touch ~/.stack/config.yaml
-          echo 'allow-newer: true' > ~/.stack/config.yaml
+    - name: Show user level stack config (temporary)
+      run: cat ~/.stack/config.yaml || echo 'no config.yaml'
     - name: Build
       run: cd backend && stack build
     - name: Run tests
