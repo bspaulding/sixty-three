@@ -146,27 +146,44 @@ spec = do
       let c = FaceCard Diamonds Five
       let d = FaceCard Spades Jack
 
-      compareCards Hearts a b `shouldBe` GT
-      compareCards Hearts a c `shouldBe` GT
-      compareCards Hearts a d `shouldBe` GT
-      compareCards Hearts b a `shouldBe` LT
-      compareCards Hearts b c `shouldBe` GT
-      compareCards Hearts b d `shouldBe` GT
-      compareCards Hearts c a `shouldBe` LT
-      compareCards Hearts c b `shouldBe` LT
-      compareCards Hearts c d `shouldBe` GT
-      compareCards Hearts d a `shouldBe` LT
-      compareCards Hearts d b `shouldBe` LT
-      compareCards Hearts d c `shouldBe` LT
+      compareCards Hearts Nothing a b `shouldBe` GT
+      compareCards Hearts Nothing a c `shouldBe` GT
+      compareCards Hearts Nothing a d `shouldBe` GT
+      compareCards Hearts Nothing b a `shouldBe` LT
+      compareCards Hearts Nothing b c `shouldBe` GT
+      compareCards Hearts Nothing b d `shouldBe` GT
+      compareCards Hearts Nothing c a `shouldBe` LT
+      compareCards Hearts Nothing c b `shouldBe` LT
+      compareCards Hearts Nothing c d `shouldBe` GT
+      compareCards Hearts Nothing d a `shouldBe` LT
+      compareCards Hearts Nothing d b `shouldBe` LT
+      compareCards Hearts Nothing d c `shouldBe` LT
 
-      compareCards Hearts Joker d `shouldBe` GT
-      compareCards Hearts Joker (FaceCard Hearts Two) `shouldBe` LT
-      compareCards Hearts (FaceCard Hearts Two) Joker `shouldBe` GT
+      compareCards Hearts Nothing Joker d `shouldBe` GT
+      compareCards Hearts Nothing Joker (FaceCard Hearts Two) `shouldBe` LT
+      compareCards Hearts Nothing (FaceCard Hearts Two) Joker `shouldBe` GT
+
+    it "ranks the suit led above other suits that are not trump" $ do
+      let ledTwo = FaceCard Clubs Two
+      let offKing = FaceCard Diamonds King
+      let compareLed = compareCards Hearts (Just Clubs)
+
+      compareLed ledTwo offKing `shouldBe` GT
+      compareLed offKing ledTwo `shouldBe` LT
+      compareLed (FaceCard Clubs Nine) ledTwo `shouldBe` GT
+
+    it "ranks any trump above the suit led" $ do
+      let ledAce = FaceCard Clubs Ace
+      let compareLed = compareCards Hearts (Just Clubs)
+
+      compareLed (FaceCard Hearts Two) ledAce `shouldBe` GT
+      compareLed (FaceCard Diamonds Five) ledAce `shouldBe` GT
+      compareLed Joker ledAce `shouldBe` GT
 
   describe "scoreTrick" $ do
     it "returns the winning player and the total points" $ do
       let trick = Map.fromList [(PlayerFour, FaceCard Hearts King), (PlayerOne, FaceCard Hearts Two), (PlayerTwo, FaceCard Hearts Ten), (PlayerThree, FaceCard Hearts Jack)]
-      scoreTrick Hearts trick `shouldBe` (PlayerFour, 28)
+      scoreTrick Hearts Nothing trick `shouldBe` (PlayerFour, 28)
       let trick' =
             Map.fromList
               [ (PlayerFour, FaceCard Hearts Ace),
@@ -174,7 +191,13 @@ spec = do
                 (PlayerTwo, FaceCard Diamonds Five),
                 (PlayerThree, FaceCard Spades Jack)
               ]
-      scoreTrick Hearts trick' `shouldBe` (PlayerFour, 11)
+      scoreTrick Hearts Nothing trick' `shouldBe` (PlayerFour, 11)
+
+    it "gives a trick with no trump no points, so who led it cannot affect them" $
+      property $ \trumpSuit first second third fourth ->
+        let cards = [first, second, third, fourth]
+         in not (any (isTrump trumpSuit) cards) ==>
+              sum (map (cardScore trumpSuit) cards) === 0
 
   describe "scoreTricks" $ do
     it "returns a map of player to score for all the tricks" $ do
@@ -635,13 +658,49 @@ spec = do
 
       let state2 = playTrickRound state
       (length . tricks) state2 `shouldBe` 1
-      let (winner, _) = scoreTrick (Maybe.fromMaybe Hearts $ trump state2) $ (head . tricks) state2
+      let trick2 = (head . tricks) state2
+      let led2 = Map.lookup (getCurrentPlayer state) trick2
+      let (winner, _) = scoreTrick (Maybe.fromMaybe Hearts $ trump state2) led2 trick2
       getCurrentPlayer state2 `shouldBe` winner
 
       let state3 = playTrickRound state2
       (length . tricks) state3 `shouldBe` 2
-      let (winner, _) = scoreTrick (Maybe.fromMaybe Hearts $ trump state3) $ (head . tricks) state3
+      let trick3 = (head . tricks) state3
+      let led3 = Map.lookup (getCurrentPlayer state2) trick3
+      let (winner, _) = scoreTrick (Maybe.fromMaybe Hearts $ trump state3) led3 trick3
       getCurrentPlayer state3 `shouldBe` winner
+
+    describe "a trick with no trump" $ do
+      -- Hearts are trump and PlayerFour leads, after the first trick of the
+      -- round so that leading off trump is allowed.
+      let trickWinner led second third fourth =
+            getCurrentPlayer $
+              playGameFrom
+                initialGameState
+                  { trump = Just Hearts,
+                    playerInControl = PlayerFour,
+                    tricks = [Map.singleton PlayerFour (FaceCard Hearts Ace)],
+                    hands =
+                      Map.fromList
+                        [ (PlayerFour, [led, FaceCard Spades Three]),
+                          (PlayerOne, [second, FaceCard Spades Four]),
+                          (PlayerTwo, [third, FaceCard Spades Six]),
+                          (PlayerThree, [fourth, FaceCard Spades Seven])
+                        ]
+                  }
+                [ (PlayerFour, Play led),
+                  (PlayerOne, Play second),
+                  (PlayerTwo, Play third),
+                  (PlayerThree, Play fourth)
+                ]
+
+      it "is won by the highest card of the suit led" $
+        trickWinner (FaceCard Clubs Seven) (FaceCard Diamonds King) (FaceCard Clubs Nine) (FaceCard Spades Two)
+          `shouldBe` PlayerTwo
+
+      it "is not tied by an equal face of another suit" $
+        trickWinner (FaceCard Spades Nine) (FaceCard Clubs Nine) (FaceCard Diamonds Nine) (FaceCard Clubs Two)
+          `shouldBe` PlayerFour
 
     it "must lead trump on the first round" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]

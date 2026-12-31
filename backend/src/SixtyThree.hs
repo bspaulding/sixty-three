@@ -87,8 +87,14 @@ isTrump t (FaceCard suit Five) = suit == t || suit == oppositeTrump t
 isTrump t (FaceCard suit _) = suit == t
 isTrump _ Joker = True
 
-compareCards :: Suit -> Card -> Card -> Ordering
-compareCards trumpSuit a b =
+cardSuit :: Card -> Maybe Suit
+cardSuit (FaceCard suit _) = Just suit
+cardSuit Joker = Nothing
+
+-- The suit led only decides between two cards that are not trump, where it
+-- acts as trump: it beats every other suit whatever the faces.
+compareCards :: Suit -> Maybe Suit -> Card -> Card -> Ordering
+compareCards trumpSuit ledSuit a b =
   case (a, b) of
     (FaceCard asuit aface, FaceCard bsuit bface) ->
       case (isTrump trumpSuit a, isTrump trumpSuit b) of
@@ -98,23 +104,30 @@ compareCards trumpSuit a b =
           _ -> compare aface bface
         (True, False) -> GT
         (False, True) -> LT
-        (False, False) -> compare aface bface
+        (False, False) -> compare (followsLed asuit, aface) (followsLed bsuit, bface)
     (Joker, _) -> if isTrump trumpSuit b then LT else GT
     (_, Joker) -> if isTrump trumpSuit a then GT else LT
+  where
+    followsLed suit = Just suit == ledSuit
 
-scoreTrick :: Suit -> Map Player Card -> (Player, Integer)
-scoreTrick trumpSuit trick = (winner, totalScore)
+-- The led card may be omitted when only the points matter: it can change the
+-- winner of a trick with no trump only, and such a trick is worth nothing.
+scoreTrick :: Suit -> Maybe Card -> Map Player Card -> (Player, Integer)
+scoreTrick trumpSuit ledCard trick = (winner, totalScore)
   where
     scores = Map.toList $ Map.map (cardScore trumpSuit) trick
     totalScore = foldl (+) 0 (map snd scores)
-    sortedCards = List.sortBy (\(_, a) (_, b) -> compareCards trumpSuit b a) (Map.toList trick)
+    ledSuit = ledCard >>= cardSuit
+    sortedCards = List.sortBy (\(_, a) (_, b) -> compareCards trumpSuit ledSuit b a) (Map.toList trick)
     winner = fst . head $ sortedCards
 
+-- Stored tricks do not record who led. That is fine here, because any trick
+-- worth points has a trump in it and is won regardless of the suit led.
 scoreTricks :: Suit -> [Map Player Card] -> Map Player Integer
 scoreTricks trumpSuit ts = foldl foldScores Map.empty scores
   where
     scores :: [(Player, Integer)]
-    scores = List.map (scoreTrick trumpSuit) ts
+    scores = List.map (scoreTrick trumpSuit Nothing) ts
     foldScores :: Map Player Integer -> (Player, Integer) -> Map Player Integer
     foldScores acc (winner, score) =
       Map.insert winner (score + Map.findWithDefault 0 winner acc) acc
@@ -298,7 +311,9 @@ reducerSafe state (player, action)
                   roundIsOver = Map.size newCardsInPlay == 4
                   -- todo unsafe but what is better
                   trumpSuit = head $ maybeToList $ trump state
-                  (trickWinner, _) = scoreTrick trumpSuit newCardsInPlay
+                  -- the first card of a trick is the one being led
+                  ledCard = fromMaybe card (firstCardPlayed state)
+                  (trickWinner, _) = scoreTrick trumpSuit (Just ledCard) newCardsInPlay
               in Right $
                     maybeFinishRound $
                       state
