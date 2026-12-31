@@ -1,0 +1,153 @@
+{
+  "serverMessages": {
+    "identifyConnection": {"type": "IdentifyConnection", "payload": "conn-1"},
+    "errorResponse": {"type": "ErrorResponse", "payload": "You are not in a room!"},
+    "joinedRoom": {
+      "type": "JoinedRoom",
+      "roomId": "abcd",
+      "playerNamesById": {"conn-1": "Ada", "conn-2": "Grace"}
+    },
+    "playerJoinedRoom": {"type": "PlayerJoinedRoom", "connId": "conn-2", "name": "Grace"},
+    "playerNameChanged": {"type": "PlayerNameChanged", "connId": "conn-1", "name": "Ada"},
+    "stateNewGame": {
+      "type": "State",
+      "payload": {
+        "dealer": "PlayerFour",
+        "currentBid": null,
+        "bidPassed": [],
+        "hands": [],
+        "kitty": [],
+        "tricks": [],
+        "playerInControl": "PlayerOne",
+        "firstCardPlayed": null,
+        "cardsInPlay": [],
+        "discarded": [],
+        "trump": null,
+        "previousRounds": [],
+        "playersByConnId": {},
+        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}}
+      }
+    },
+    "stateMidRound": {
+      "type": "State",
+      "payload": {
+        "dealer": "PlayerFour",
+        "currentBid": ["PlayerTwo", 30],
+        "bidPassed": [["PlayerOne", true], ["PlayerThree", true], ["PlayerFour", true]],
+        "hands": [
+          [
+            "PlayerOne",
+            [
+              {"tag": "FaceCard", "contents": ["Hearts", "Two"]},
+              {"tag": "FaceCard", "contents": ["Hearts", "Three"]},
+              {"tag": "FaceCard", "contents": ["Hearts", "Four"]}
+            ]
+          ],
+          [
+            "PlayerTwo",
+            [
+              {"tag": "FaceCard", "contents": ["Diamonds", "Five"]},
+              {"tag": "FaceCard", "contents": ["Diamonds", "Six"]},
+              {"tag": "FaceCard", "contents": ["Diamonds", "Seven"]},
+              {"tag": "FaceCard", "contents": ["Diamonds", "Eight"]}
+            ]
+          ],
+          [
+            "PlayerThree",
+            [
+              {"tag": "FaceCard", "contents": ["Clubs", "Nine"]},
+              {"tag": "FaceCard", "contents": ["Clubs", "Ten"]},
+              {"tag": "FaceCard", "contents": ["Clubs", "Jack"]}
+            ]
+          ],
+          [
+            "PlayerFour",
+            [
+              {"tag": "FaceCard", "contents": ["Spades", "Queen"]},
+              {"tag": "FaceCard", "contents": ["Spades", "King"]},
+              {"tag": "FaceCard", "contents": ["Spades", "Ace"]}
+            ]
+          ]
+        ],
+        "kitty": [{"tag": "FaceCard", "contents": ["Clubs", "Two"]}],
+        "tricks": [
+          [
+            ["PlayerOne", {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}],
+            ["PlayerTwo", {"tag": "FaceCard", "contents": ["Hearts", "King"]}]
+          ]
+        ],
+        "playerInControl": "PlayerTwo",
+        "firstCardPlayed": {"tag": "Joker"},
+        "cardsInPlay": [["PlayerTwo", {"tag": "Joker"}]],
+        "discarded": [{"tag": "FaceCard", "contents": ["Spades", "Two"]}],
+        "trump": "Spades",
+        "previousRounds": [
+          [
+            ["PlayerOne", 25],
+            [["PlayerOne", 20], ["PlayerTwo", 5], ["PlayerThree", 7], ["PlayerFour", 0]]
+          ]
+        ],
+        "playersByConnId": {
+          "conn-1": "PlayerOne",
+          "conn-2": "PlayerTwo",
+          "conn-3": "PlayerThree",
+          "conn-4": "PlayerFour"
+        },
+        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}}
+      }
+    }
+  },
+  "clientRequests": {
+    "createRoom": {"type": "CreateRoom"},
+    "joinRoom": {"type": "JoinRoom", "payload": "abcd"},
+    "setPlayerName": {"type": "SetPlayerName", "payload": "Ada"},
+    "initRoom": {"type": "InitRoom", "payload": "abcd"},
+    "deal": {"type": "GameAction", "payload": {"type": "Deal", "payload": null}},
+    "bidPass": {"type": "GameAction", "payload": {"type": "BidPass", "payload": null}},
+    "bid": {"type": "GameAction", "payload": {"type": "Bid", "payload": 25}},
+    "playFaceCard": {
+      "type": "GameAction",
+      "payload": {"type": "Play", "payload": {"tag": "FaceCard", "contents": ["Diamonds", "Ace"]}}
+    },
+    "playJoker": {
+      "type": "GameAction",
+      "payload": {"type": "Play", "payload": {"tag": "Joker", "contents": null}}
+    },
+    "pickTrumpHearts": {"type": "GameAction", "payload": {"type": "PickTrump", "payload": "Hearts"}},
+    "pickTrumpDiamonds": {"type": "GameAction", "payload": {"type": "PickTrump", "payload": "Diamonds"}},
+    "pickTrumpClubs": {"type": "GameAction", "payload": {"type": "PickTrump", "payload": "Clubs"}},
+    "pickTrumpSpades": {"type": "GameAction", "payload": {"type": "PickTrump", "payload": "Spades"}},
+    "discard": {
+      "type": "GameAction",
+      "payload": {
+        "type": "Discard",
+        "payload": [
+          {"tag": "Joker", "contents": null},
+          {"tag": "FaceCard", "contents": ["Hearts", "Two"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Three"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Four"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Five"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Six"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Seven"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Eight"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Nine"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Ten"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Jack"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Queen"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "King"]},
+          {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}
+        ]
+      }
+    },
+    "passCards": {
+      "type": "GameAction",
+      "payload": {
+        "type": "PassCards",
+        "payload": [
+          {"tag": "FaceCard", "contents": ["Clubs", "King"]},
+          {"tag": "Joker", "contents": null}
+        ]
+      }
+    }
+  }
+}

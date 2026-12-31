@@ -1,0 +1,114 @@
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | Checks the backend against the sample messages shared with the frontend
+-- (contract/messages.json, also checked by frontend/tests/ContractTests.elm).
+module ContractSpec (spec) where
+
+import Card
+import Data.Aeson
+import Data.Foldable (for_)
+import qualified Data.Map as Map
+import GHC.Generics
+import GameAction
+import GameState
+import Player
+import SocketRequest
+import SocketResponse
+import System.Random (mkStdGen)
+import Test.Hspec
+
+data Contract = Contract
+  { serverMessages :: Map.Map String Value,
+    clientRequests :: Map.Map String Value
+  }
+  deriving (Generic)
+
+instance FromJSON Contract
+
+-- | Relative to backend/, where `stack test` runs.
+loadContract :: IO Contract
+loadContract = eitherDecodeFileStrict "../contract/messages.json" >>= either fail pure
+
+spec :: Spec
+spec = beforeAll loadContract $ do
+  describe "server messages" $ do
+    it "has an expected message for every sample" $ \contract ->
+      Map.keys (serverMessages contract) `shouldBe` Map.keys expectedMessages
+
+    for_ (Map.toList expectedMessages) $ \(sampleName, message) ->
+      it ("encodes " ++ sampleName) $ \contract ->
+        -- `encode` rather than `toJSON`: it is what the server sends
+        decode (encode message) `shouldBe` Map.lookup sampleName (serverMessages contract)
+
+  describe "client requests" $ do
+    it "has an expected request for every sample" $ \contract ->
+      Map.keys (clientRequests contract) `shouldBe` Map.keys expectedRequests
+
+    for_ (Map.toList expectedRequests) $ \(sampleName, request) ->
+      it ("decodes " ++ sampleName) $ \contract ->
+        fmap fromJSON (Map.lookup sampleName (clientRequests contract))
+          `shouldBe` Just (Success request)
+
+expectedMessages :: Map.Map String (SocketResponse GameState)
+expectedMessages =
+  Map.fromList
+    [ ("identifyConnection", IdentifyConnection "conn-1"),
+      ("errorResponse", ErrorResponse "You are not in a room!"),
+      ("joinedRoom", JoinedRoom "abcd" (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")])),
+      ("playerJoinedRoom", PlayerJoinedRoom "conn-2" "Grace"),
+      ("playerNameChanged", PlayerNameChanged "conn-1" "Ada"),
+      ("stateNewGame", State initialGameState),
+      ("stateMidRound", State midRoundState)
+    ]
+
+midRoundState :: GameState
+midRoundState =
+  GameState
+    { dealer = PlayerFour,
+      currentBid = Just (PlayerTwo, 30),
+      bidPassed = Map.fromList [(PlayerOne, True), (PlayerThree, True), (PlayerFour, True)],
+      hands =
+        Map.fromList
+          [ (PlayerOne, map (FaceCard Hearts) [Two, Three, Four]),
+            (PlayerTwo, map (FaceCard Diamonds) [Five, Six, Seven, Eight]),
+            (PlayerThree, map (FaceCard Clubs) [Nine, Ten, Jack]),
+            (PlayerFour, map (FaceCard Spades) [Queen, King, Ace])
+          ],
+      kitty = [FaceCard Clubs Two],
+      tricks = [Map.fromList [(PlayerOne, FaceCard Hearts Ace), (PlayerTwo, FaceCard Hearts King)]],
+      playerInControl = PlayerTwo,
+      firstCardPlayed = Just Joker,
+      cardsInPlay = Map.fromList [(PlayerTwo, Joker)],
+      discarded = [FaceCard Spades Two],
+      trump = Just Spades,
+      previousRounds =
+        [ ( (PlayerOne, 25),
+            Map.fromList [(PlayerOne, 20), (PlayerTwo, 5), (PlayerThree, 7), (PlayerFour, 0)]
+          )
+        ],
+      playersByConnId =
+        Map.fromList
+          [("conn-1", PlayerOne), ("conn-2", PlayerTwo), ("conn-3", PlayerThree), ("conn-4", PlayerFour)],
+      g = mkStdGen 0
+    }
+
+expectedRequests :: Map.Map String (SocketRequest GameAction)
+expectedRequests =
+  Map.fromList
+    [ ("createRoom", CreateRoom),
+      ("joinRoom", JoinRoom "abcd"),
+      ("setPlayerName", SetPlayerName "Ada"),
+      ("initRoom", InitRoom "abcd"),
+      ("deal", GameAction Deal),
+      ("bidPass", GameAction BidPass),
+      ("bid", GameAction (Bid 25)),
+      ("playFaceCard", GameAction (Play (FaceCard Diamonds Ace))),
+      ("playJoker", GameAction (Play Joker)),
+      ("pickTrumpHearts", GameAction (PickTrump Hearts)),
+      ("pickTrumpDiamonds", GameAction (PickTrump Diamonds)),
+      ("pickTrumpClubs", GameAction (PickTrump Clubs)),
+      ("pickTrumpSpades", GameAction (PickTrump Spades)),
+      ("discard", GameAction (Discard (Joker : map (FaceCard Hearts) [Two ..]))),
+      ("passCards", GameAction (PassCards [FaceCard Clubs King, Joker]))
+    ]

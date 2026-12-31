@@ -4,7 +4,7 @@
   "scripts": {
     "start": "vite",
     "build": "vite build",
-    "test": "elm-test"
+    "test": "node scripts/generate-contract-samples.js && elm-test"
   },
   "devDependencies": {
     "elm": "0.19.3-0",

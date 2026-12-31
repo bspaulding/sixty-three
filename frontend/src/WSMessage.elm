@@ -68,36 +68,63 @@ wsMessageDecoder type_ =
             D.fail <| "Unknown message type '" ++ type_ ++ "'"
 
 
+type Request
+    = CreateRoomRequest
+    | JoinRoomRequest RoomId
+    | SetPlayerNameRequest String
+    | InitRoomRequest RoomId
+    | GameActionRequest GameAction
+
+
+encodeRequest : Request -> E.Value
+encodeRequest request =
+    case request of
+        CreateRoomRequest ->
+            E.object [ ( "type", E.string "CreateRoom" ) ]
+
+        JoinRoomRequest roomId ->
+            tagged "JoinRoom" (E.string roomId)
+
+        SetPlayerNameRequest name ->
+            tagged "SetPlayerName" (E.string name)
+
+        InitRoomRequest roomId ->
+            tagged "InitRoom" (E.string roomId)
+
+        GameActionRequest action ->
+            tagged "GameAction" (GameAction.encode action)
+
+
+tagged : String -> E.Value -> E.Value
+tagged type_ payload =
+    E.object [ ( "type", E.string type_ ), ( "payload", payload ) ]
+
+
+sendRequest : Request -> Cmd msg
+sendRequest =
+    encodeRequest >> E.encode 0 >> sendMessage
+
+
 createRoom : Cmd msg
 createRoom =
-    E.object [ ( "type", E.string "CreateRoom" ) ]
-        |> E.encode 0
-        |> sendMessage
+    sendRequest CreateRoomRequest
 
 
 joinRoom : RoomId -> Cmd msg
-joinRoom roomId =
-    E.object [ ( "type", E.string "JoinRoom" ), ( "payload", E.string roomId ) ]
-        |> E.encode 0
-        |> sendMessage
+joinRoom =
+    JoinRoomRequest >> sendRequest
 
 
 setPlayerName : String -> Cmd msg
-setPlayerName name =
-    E.object [ ( "type", E.string "SetPlayerName" ), ( "payload", E.string name ) ]
-        |> E.encode 0
-        |> sendMessage
+setPlayerName =
+    SetPlayerNameRequest >> sendRequest
 
 
 initRoom : RoomId -> Cmd msg
-initRoom roomId =
-    E.object [ ( "type", E.string "InitRoom" ), ( "payload", E.string roomId ) ]
-        |> E.encode 0
-        |> sendMessage
+initRoom =
+    InitRoomRequest >> sendRequest
 
 
 sendGameAction : GameAction -> Cmd msg
-sendGameAction action =
-    E.object [ ( "type", E.string "GameAction" ), ( "payload", GameAction.encode action ) ]
-        |> E.encode 0
-        |> sendMessage
+sendGameAction =
+    GameActionRequest >> sendRequest

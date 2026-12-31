@@ -1,0 +1,160 @@
+module ContractTests exposing (all)
+
+{-| Checks the frontend against the sample messages shared with the backend
+(contract/messages.json, also checked by backend/test/ContractSpec.hs).
+-}
+
+import Card exposing (Card(..))
+import ContractSamples
+import Dict
+import Expect
+import Face exposing (Face(..))
+import GameAction exposing (GameAction(..))
+import GamePlayer exposing (GamePlayer(..))
+import GameState exposing (GameState)
+import Json.Decode as D
+import Suit exposing (Suit(..))
+import Test exposing (..)
+import WSMessage exposing (Request(..), WSMessage(..))
+
+
+all : Test
+all =
+    describe "contract/messages.json"
+        [ describe "server messages" <|
+            coversEverySample "serverMessages" expectedMessages
+                :: List.map testDecodes expectedMessages
+        , describe "client requests" <|
+            coversEverySample "clientRequests" expectedRequests
+                :: List.map testEncodes expectedRequests
+        ]
+
+
+coversEverySample : String -> List ( String, a ) -> Test
+coversEverySample section expected =
+    test ("has an expectation for every sample in " ++ section) <|
+        \_ ->
+            ContractSamples.messages
+                |> D.decodeString (D.field section (D.keyValuePairs D.value))
+                |> Result.map (List.map Tuple.first >> List.sort)
+                |> Expect.equal (Ok (List.sort (List.map Tuple.first expected)))
+
+
+testDecodes : ( String, WSMessage ) -> Test
+testDecodes ( name, message ) =
+    test ("decodes " ++ name) <|
+        \_ ->
+            ContractSamples.messages
+                |> D.decodeString (D.at [ "serverMessages", name ] WSMessage.socketDecoder)
+                |> Expect.equal (Ok message)
+
+
+testEncodes : ( String, Request ) -> Test
+testEncodes ( name, request ) =
+    test ("encodes " ++ name) <|
+        \_ ->
+            WSMessage.encodeRequest request
+                |> D.decodeValue jsonDecoder
+                |> Expect.equal
+                    (D.decodeString (D.at [ "clientRequests", name ] jsonDecoder) ContractSamples.messages)
+
+
+
+-- Elm's `==` is not reliable on raw JSON values, so compare them as a tree.
+
+
+type Json
+    = JsonNull
+    | JsonBool Bool
+    | JsonNumber Float
+    | JsonString String
+    | JsonArray (List Json)
+    | JsonObject (List ( String, Json ))
+
+
+jsonDecoder : D.Decoder Json
+jsonDecoder =
+    D.oneOf
+        [ D.null JsonNull
+        , D.map JsonBool D.bool
+        , D.map JsonNumber D.float
+        , D.map JsonString D.string
+        , D.map JsonArray (D.list (D.lazy (\_ -> jsonDecoder)))
+        , D.map (List.sortBy Tuple.first >> JsonObject) (D.keyValuePairs (D.lazy (\_ -> jsonDecoder)))
+        ]
+
+
+
+-- Expectations
+
+
+expectedMessages : List ( String, WSMessage )
+expectedMessages =
+    [ ( "identifyConnection", IdentifyConnection "conn-1" )
+    , ( "errorResponse", ErrorResponse "You are not in a room!" )
+    , ( "joinedRoom", JoinedRoomResponse "abcd" (Dict.fromList [ ( "conn-1", "Ada" ), ( "conn-2", "Grace" ) ]) )
+    , ( "playerJoinedRoom", PlayerJoinedRoom "conn-2" "Grace" )
+    , ( "playerNameChanged", PlayerNameChanged "conn-1" "Ada" )
+    , ( "stateNewGame", State newGameState )
+    , ( "stateMidRound", State midRoundState )
+    ]
+
+
+newGameState : GameState
+newGameState =
+    { playerInControl = PlayerOne
+    , hands = Dict.empty
+    , cardsInPlay = Dict.empty
+    , trump = Nothing
+    , currentBid = Nothing
+    , playersByConnId = Dict.empty
+    , bidPassed = Dict.empty
+    , tricks = []
+    , previousRounds = []
+    }
+
+
+midRoundState : GameState
+midRoundState =
+    { playerInControl = PlayerTwo
+    , hands =
+        Dict.fromList
+            [ ( "PlayerOne", List.map (FaceCard Hearts) [ Two, Three, Four ] )
+            , ( "PlayerTwo", List.map (FaceCard Diamonds) [ Five, Six, Seven, Eight ] )
+            , ( "PlayerThree", List.map (FaceCard Clubs) [ Nine, Ten, Jack ] )
+            , ( "PlayerFour", List.map (FaceCard Spades) [ Queen, King, Ace ] )
+            ]
+    , cardsInPlay = Dict.fromList [ ( "PlayerTwo", Joker ) ]
+    , trump = Just Spades
+    , currentBid = Just ( PlayerTwo, 30 )
+    , playersByConnId =
+        Dict.fromList
+            [ ( "conn-1", PlayerOne ), ( "conn-2", PlayerTwo ), ( "conn-3", PlayerThree ), ( "conn-4", PlayerFour ) ]
+    , bidPassed = Dict.fromList [ ( "PlayerOne", True ), ( "PlayerThree", True ), ( "PlayerFour", True ) ]
+    , tricks = [ Dict.fromList [ ( "PlayerOne", FaceCard Hearts Ace ), ( "PlayerTwo", FaceCard Hearts King ) ] ]
+    , previousRounds =
+        [ ( ( PlayerOne, 25 )
+          , [ ( "PlayerOne", 20 ), ( "PlayerTwo", 5 ), ( "PlayerThree", 7 ), ( "PlayerFour", 0 ) ]
+          )
+        ]
+    }
+
+
+expectedRequests : List ( String, Request )
+expectedRequests =
+    [ ( "createRoom", CreateRoomRequest )
+    , ( "joinRoom", JoinRoomRequest "abcd" )
+    , ( "setPlayerName", SetPlayerNameRequest "Ada" )
+    , ( "initRoom", InitRoomRequest "abcd" )
+    , ( "deal", GameActionRequest Deal )
+    , ( "bidPass", GameActionRequest BidPass )
+    , ( "bid", GameActionRequest (Bid 25) )
+    , ( "playFaceCard", GameActionRequest (Play (FaceCard Diamonds Ace)) )
+    , ( "playJoker", GameActionRequest (Play Joker) )
+    , ( "pickTrumpHearts", GameActionRequest (PickTrump Hearts) )
+    , ( "pickTrumpDiamonds", GameActionRequest (PickTrump Diamonds) )
+    , ( "pickTrumpClubs", GameActionRequest (PickTrump Clubs) )
+    , ( "pickTrumpSpades", GameActionRequest (PickTrump Spades) )
+    , ( "discard", GameActionRequest (Discard (Joker :: List.map (FaceCard Hearts) Face.faces)) )
+    , ( "passCards", GameActionRequest (PassCards [ FaceCard Clubs King, Joker ]) )
+    ]
