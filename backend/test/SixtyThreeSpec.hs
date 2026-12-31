@@ -473,6 +473,52 @@ spec = do
     it "cannot pass the same card twice in one request" $ do
       pass [ownCard, ownCard] `shouldBe` Left "You cannot pass the same card more than once."
 
+    describe "only excess trump, before the first card" $ do
+      let hearts = map (FaceCard Hearts)
+      -- eight trump, counting the opposite five and the joker
+      let trumps = hearts [Ace, King, Nine, Three, Four, Six] ++ [FaceCard Diamonds Five, Joker]
+      let others = map (FaceCard Clubs) [Two, Three]
+      let holding cards = trumpPicked {hands = Map.insert PlayerFour cards (hands trumpPicked)}
+      let state = holding (trumps ++ others)
+      let passFrom s cards = reducerSafe s (PlayerFour, PassCards cards)
+      let sizes = fmap (\s -> (length (getHand PlayerFour s), length (getHand PlayerTwo s)))
+      let partnerSize = length (getHand PlayerTwo state)
+      let notEnough = Left "You can only pass cards if you hold more than six trump."
+      let notTrump = Left "You can only pass trump."
+      let tooMany = Left "You must keep at least six trump."
+      let started = Left "You cannot pass cards after the first card has been played."
+
+      it "passes excess trump, including the joker and the opposite five" $ do
+        sizes (passFrom state [Joker, FaceCard Diamonds Five]) `shouldBe` Right (8, partnerSize + 2)
+
+      it "cannot pass with six or fewer trump" $ do
+        let six = holding (take 6 trumps ++ others)
+        passFrom six [FaceCard Hearts Three] `shouldBe` notEnough
+        passFrom six [] `shouldBe` notEnough
+
+      it "cannot pass a card that is not trump" $ do
+        passFrom state [FaceCard Clubs Two] `shouldBe` notTrump
+        passFrom state [FaceCard Hearts Three, FaceCard Clubs Two] `shouldBe` notTrump
+
+      it "cannot pass so many that fewer than six trump remain" $ do
+        passFrom state (hearts [Three, Four, Six]) `shouldBe` tooMany
+        let once = passFrom state (hearts [Three])
+        sizes (once >>= (`passFrom` hearts [Four])) `shouldBe` Right (8, partnerSize + 2)
+        (once >>= (`passFrom` hearts [Four, Six])) `shouldBe` tooMany
+
+      it "allows discarding and passing in either order" $ do
+        let discard s = reducerSafe s (PlayerFour, GameAction.Discard others)
+        let passExcess s = passFrom s (hearts [Three, Four])
+        sizes (discard state >>= passExcess) `shouldBe` Right (6, partnerSize + 2)
+        sizes (passExcess state >>= discard) `shouldBe` Right (6, partnerSize + 2)
+
+      it "cannot pass once a card is in play or a trick has been taken" $ do
+        let card = FaceCard Spades Two
+        let inPlay = state {cardsInPlay = Map.singleton PlayerOne card}
+        let taken = state {tricks = [Map.singleton PlayerOne card]}
+        passFrom inPlay (hearts [Three]) `shouldBe` started
+        passFrom taken (hearts [Three]) `shouldBe` started
+
   describe "discarding" $ do
     it "cannot discard a trump worth points, if you must discard trump" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
