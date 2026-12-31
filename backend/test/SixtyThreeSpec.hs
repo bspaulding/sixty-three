@@ -604,6 +604,30 @@ spec = do
 
       Set.fromList . getHand player <$> stateDiscarded `shouldBe` Right (Set.difference (Set.fromList hand) (Set.fromList cardsToDiscard))
 
+    describe "cards not in the hand" $ do
+      let trumpPicked = playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+      let discard cards = reducerSafe trumpPicked (PlayerFour, GameAction.Discard cards)
+      let hand = getHand PlayerFour trumpPicked
+      let unheld = filter (`notElem` hand) deck
+      let ownCard = head $ filter (\c -> cardScore Hearts c == 0) hand
+      let unheldCard = head $ filter (\c -> cardScore Hearts c == 0) unheld
+      let unheldPointTrump = head $ filter (\c -> cardScore Hearts c > 0) unheld
+      let outcome = fmap (\s -> (Set.fromList (getHand PlayerFour s), discarded s))
+      let onlyOwnCard = Right (Set.delete ownCard (Set.fromList hand), [ownCard])
+
+      it "records only the cards removed from the hand" $ do
+        outcome (discard [ownCard, unheldCard]) `shouldBe` onlyOwnCard
+
+      it "records a card listed twice only once" $ do
+        outcome (discard [ownCard, ownCard]) `shouldBe` onlyOwnCard
+
+      it "ignores an unheld trump worth points" $ do
+        outcome (discard [ownCard, unheldPointTrump]) `shouldBe` onlyOwnCard
+
+      it "does not count unheld cards against the six that must be kept" $ do
+        let spare = take (length hand - 6) $ filter (\c -> cardScore Hearts c == 0) hand
+        length . getHand PlayerFour <$> discard (spare ++ [unheldCard]) `shouldBe` Right 6
+
   describe "tricking" $ do
     it "winner of the trick should become controlling player" $ do
       let state = playAllDiscards $ playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]

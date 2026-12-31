@@ -240,17 +240,20 @@ reducerSafe state (player, action)
       case trump state of
         Nothing -> Left "cannot discard if trump not selected!"
         Just t ->
-          if foldl (+) 0 (map (cardScore t) cards) > 0
-            then Left "cannot discard trump worth points!"
-            else
-              let hand = Set.fromList $ getHand player state
-                  newHand = Set.toList $ Set.difference hand (Set.fromList cards)
-               in if length newHand >= 6
+          let playerHand = getHand player state
+              -- Unheld and repeated cards are ignored rather than rejected, so
+              -- the rules below only see what actually leaves the hand.
+              removed = List.nub (filter (`elem` playerHand) cards)
+              newHand = Set.toList $ Set.difference (Set.fromList playerHand) (Set.fromList removed)
+           in if foldl (+) 0 (map (cardScore t) removed) > 0
+                then Left "cannot discard trump worth points!"
+                else
+                  if length newHand >= 6
                     then
                       Right
                         state
                           { hands = Map.insert player newHand (hands state),
-                            discarded = discarded state ++ cards
+                            discarded = discarded state ++ removed
                           }
                     else Left "You must keep at least six cards in your hand."
   | playerInControl state == player = case action of
