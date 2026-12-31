@@ -37,11 +37,22 @@ decode =
         |> DP.required "previousRounds" (D.list Round.decode)
 
 
+{-| Mirrors the backend's `getBiddingComplete`: a double 63 cannot be outbid,
+so it ends bidding on its own; otherwise three players must pass.
+-}
 biddingOver : GameState -> Bool
 biddingOver game =
-    Dict.filter (\_ v -> v) game.bidPassed
-        |> Dict.size
-        |> (\x -> x == 3)
+    isDoubleSixtyThree game.currentBid || passCount game.bidPassed == 3
+
+
+isDoubleSixtyThree : Maybe ( GamePlayer, Int ) -> Bool
+isDoubleSixtyThree =
+    Maybe.map Tuple.second >> (==) (Just 126)
+
+
+passCount : Dict.Dict String Bool -> Int
+passCount =
+    Dict.filter (\_ passed -> passed) >> Dict.size
 
 
 allPlayersDiscarded : GameState -> Bool
