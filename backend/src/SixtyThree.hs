@@ -232,11 +232,13 @@ reducerSafe state (player, action)
       if amount /= 126 && (amount > 63 || amount < 25)
         then Left "Bid must be between 25 and 63, or double 63 (126)."
         else case currentBid state of
-          Just currentBid_ ->
-            if amount > snd currentBid_
-               then Right state {currentBid = Just (player, amount), playerInControl = if amount == 126 then player else enumNext player}
-              else Left $ "You cannot bid less than the current bid of " ++ show (snd currentBid_)
-          Nothing -> Right state {currentBid = Just (player, amount), playerInControl = enumNext player}
+          Just (_, highest)
+            | amount <= highest -> Left $ "You cannot bid less than the current bid of " ++ show highest
+          _ ->
+            -- A double 63 ends the bidding, so its bidder stays in control,
+            -- whether or not anyone bid before them.
+            let nextInControl = if amount == 126 then player else enumNext player
+             in Right state {currentBid = Just (player, amount), playerInControl = nextInControl}
     BidPass ->
       let newBidPassed = Map.insert player True (bidPassed state)
           newState = if currentBid state == Nothing && 3 == length (filter id $ Map.elems newBidPassed)
