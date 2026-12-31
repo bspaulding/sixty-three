@@ -364,6 +364,56 @@ spec = do
       reducerSafe state (PlayerFour, PickTrump Spades) `shouldBe` Left "Trump has already been selected."
       reducerSafe state (PlayerFour, PickTrump Hearts) `shouldBe` Left "Trump has already been selected."
 
+    describe "after passing" $ do
+      let alreadyPassed = Left "You have already passed this round."
+      let play state actions = foldl (\s action -> s >>= (`reducerSafe` action)) (Right state) actions
+      let dealt = playGame [(dealer initialGameState, Deal)]
+
+      it "skips passed players for the rest of the auction" $ do
+        let opening = [(PlayerOne, Bid 25), (PlayerTwo, BidPass), (PlayerThree, Bid 30), (PlayerFour, Bid 31), (PlayerOne, Bid 32)]
+        getCurrentPlayer <$> play dealt opening `shouldBe` Right PlayerThree
+
+        let secondTime = opening ++ [(PlayerThree, BidPass)]
+        getCurrentPlayer <$> play dealt secondTime `shouldBe` Right PlayerFour
+        getCurrentPlayer <$> play dealt (secondTime ++ [(PlayerFour, Bid 33)]) `shouldBe` Right PlayerOne
+
+        let finished = play dealt (secondTime ++ [(PlayerFour, Bid 33), (PlayerOne, BidPass)])
+        getBiddingComplete <$> finished `shouldBe` Right True
+        getBid <$> finished `shouldBe` Right (Just (PlayerFour, 33))
+        getCurrentPlayer <$> finished `shouldBe` Right PlayerFour
+
+      it "skips players who passed before the first bid" $ do
+        let actions = [(PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, Bid 30), (PlayerFour, Bid 31)]
+        getCurrentPlayer <$> play dealt actions `shouldBe` Right PlayerThree
+
+      it "does not let a passed player act out of turn" $ do
+        let actions = [(PlayerOne, Bid 25), (PlayerTwo, BidPass), (PlayerThree, Bid 30), (PlayerFour, Bid 31), (PlayerOne, Bid 32)]
+        play dealt (actions ++ [(PlayerTwo, Bid 40)]) `shouldBe` Left "It is not your turn!"
+
+      it "rejects a bid from a passed player even if they hold the turn" $ do
+        let passed = play dealt [(PlayerOne, Bid 25), (PlayerTwo, BidPass)]
+        let forced = (\s -> s {playerInControl = PlayerTwo}) <$> passed
+        mapM_
+          (\amount -> (forced >>= (`reducerSafe` (PlayerTwo, Bid amount))) `shouldBe` alreadyPassed)
+          [30, 126]
+
+      -- True passes, False raises by one (passing once the bid cannot be raised)
+      prop "always hands the turn to someone who can still bid, until bidding ends" $ \choices ->
+        let act state passes =
+              let player = getCurrentPlayer state
+                  amount = maybe 25 ((+ 1) . snd) (getBid state)
+                  action = if passes || amount > 63 then BidPass else Bid amount
+               in reducerSafe state (player, action)
+            step result passes =
+              result >>= \state ->
+                if getBiddingComplete state then Right state else act state passes
+            canStillBid state =
+              getBiddingComplete state
+                || not (Map.findWithDefault False (getCurrentPlayer state) (bidPassed state))
+            states = List.scanl' step (Right dealt) (choices ++ replicate 4 True)
+         in all (either (const False) canStillBid) states
+              && either (const False) getBiddingComplete (List.last states)
+
     describe "once bidding is over" $ do
       let biddingOver = Left "Bidding is over."
       let afterDeal actions = playGame ((dealer initialGameState, Deal) : actions)
