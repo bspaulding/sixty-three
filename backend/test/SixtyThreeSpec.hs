@@ -348,6 +348,14 @@ spec = do
 
       getTrump <$> reducerSafe state (PlayerTwo, PickTrump Spades) `shouldBe` Right (Just Spades)
 
+    it "keeps control with the bidder after an opening double 63" $ do
+      let dealt = playGame [(dealer initialGameState, Deal)]
+      let afterBid = reducerSafe dealt (PlayerOne, Bid 126)
+
+      getCurrentPlayer <$> afterBid `shouldBe` Right PlayerOne
+      (getTrump <$> (afterBid >>= \s -> reducerSafe s (PlayerOne, PickTrump Spades))) `shouldBe` Right (Just Spades)
+      (afterBid >>= \s -> reducerSafe s (PlayerTwo, PickTrump Spades)) `shouldBe` Left "It is not your turn!"
+
     it "cannot pick trump a second time" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
       let state = playGame actions
