@@ -9,7 +9,7 @@
 module Server (app) where
 
 import Control.Concurrent (MVar, modifyMVar_, readMVar)
-import Control.Exception (finally)
+import Control.Exception (finally, handle, throwIO)
 import Control.Monad (forM_, forever)
 import Data.Aeson
 import qualified Data.Map as Map
@@ -46,7 +46,7 @@ app stateM roomStateReducer roomStateInitializer = websocketsOr defaultConnectio
       modifyMVar_ stateM $ \state -> do
         return $ connect client state
       sendTextData conn (encode idMsg)
-      flip finally (disconnect stateM connId) $
+      flip finally (disconnect stateM connId) . handle ignoreClientLeaving $
         withPingThread conn 30 (return ()) $
           forever $ do
             msg <- receiveData conn
@@ -67,6 +67,14 @@ app stateM roomStateReducer roomStateInitializer = websocketsOr defaultConnectio
               Nothing -> do
                 putStrLn $ "Failed to parse message: " ++ show msg
                 sendError conn "Failed to parse message."
+
+    -- Every connection ends with the client leaving, so that is not a failure of
+    -- the handler. Anything else still propagates.
+    ignoreClientLeaving :: ConnectionException -> IO ()
+    ignoreClientLeaving e = case e of
+      CloseRequest _ _ -> return ()
+      ConnectionClosed -> return ()
+      _ -> throwIO e
 
     sendError conn err =
       sendTextData conn (encode (ErrorResponse err :: SocketResponse GameState))
