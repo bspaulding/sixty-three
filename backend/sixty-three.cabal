@@ -1,10 +1,8 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.37.0.
+-- This file has been generated from package.yaml by hpack version 0.39.6.
 --
 -- see: https://github.com/sol/hpack
---
--- hash: 943e4e1e6d7314eb888083eb4404a6760c01034e931f7056463facde42c6f493
 
 name:           sixty-three
 version:        0.1.0.0
@@ -95,6 +93,7 @@ test-suite sixty-three-test
   type: exitcode-stdio-1.0
   main-is: Spec.hs
   other-modules:
+      ServerSpec
       ServerStateSpec
       ShuffleSpec
       SixtyThreeSpec
