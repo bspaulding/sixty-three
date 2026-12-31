@@ -364,6 +364,48 @@ spec = do
       reducerSafe state (PlayerFour, PickTrump Spades) `shouldBe` Left "Trump has already been selected."
       reducerSafe state (PlayerFour, PickTrump Hearts) `shouldBe` Left "Trump has already been selected."
 
+    describe "once bidding is over" $ do
+      let biddingOver = Left "Bidding is over."
+      let afterDeal actions = playGame ((dealer initialGameState, Deal) : actions)
+      -- every way the auction can end, with the player left in control
+      let finished =
+            [ ( "three passes after a bid",
+                afterDeal [(PlayerOne, Bid 30), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, BidPass)],
+                PlayerOne
+              ),
+              ( "the dealer default",
+                afterDeal [(PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass)],
+                PlayerFour
+              ),
+              ("an opening double 63", afterDeal [(PlayerOne, Bid 126)], PlayerOne),
+              ("a double 63 over a bid", afterDeal [(PlayerOne, Bid 25), (PlayerTwo, Bid 126)], PlayerTwo)
+            ]
+      let rejects state player =
+            mapM_
+              (\action -> reducerSafe state (player, action) `shouldBe` biddingOver)
+              [Bid 63, Bid 126, BidPass]
+
+      mapM_
+        ( \(name, state, winner) -> it ("rejects bids and passes after " ++ name) $ do
+            getBiddingComplete state `shouldBe` True
+            getCurrentPlayer state `shouldBe` winner
+            rejects state winner
+            getTrump <$> reducerSafe state (winner, PickTrump Spades) `shouldBe` Right (Just Spades)
+        )
+        finished
+
+      it "rejects bids and passes while discarding and during tricks" $ do
+        let trumpPicked = afterDeal [(PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+        let tricking = playTurn (playAllDiscards trumpPicked)
+        mapM_ (\state -> rejects state (getCurrentPlayer state)) [trumpPicked, tricking]
+
+      it "opens bidding again in the next round" $ do
+        let trumpPicked = afterDeal [(PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+        let nextRound = playAllTricks (playAllDiscards trumpPicked)
+        let opener = getCurrentPlayer nextRound
+        getBid <$> reducerSafe nextRound (opener, Bid 25) `shouldBe` Right (Just (opener, 25))
+        reducerSafe nextRound (opener, BidPass) `shouldSatisfy` either (const False) (const True)
+
   describe "discarding" $ do
     it "cannot discard a trump worth points, if you must discard trump" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
