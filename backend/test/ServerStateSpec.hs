@@ -28,8 +28,62 @@ testReducer s connId a =
     Update -> Right s {s = "updated"}
     MakeError -> Left "oops"
 
+-- | A server with the given connections, using () in place of a websocket.
+serverWith :: [ConnId] -> ServerStateWS () TestState
+serverWith = foldl (\server connId -> connect (connId, ()) server) newServerStateWS
+
+-- | Applies a change to the part of the server that does not hold connections.
+onServerState :: (ServerState a -> ServerState a) -> ServerStateWS conn a -> ServerStateWS conn a
+onServerState f server = server {serverState = f (serverState server)}
+
 spec :: Spec
 spec = do
+  describe "connect" $ do
+    let server = serverWith ["first", "second"]
+
+    it "registers the client under its connection id" $
+      clientsById server
+        `shouldBe` Map.fromList [("first", ("first", ())), ("second", ("second", ()))]
+
+    it "puts the connection in the lobby, newest first" $
+      lobby (serverState server) `shouldBe` ["second", "first"]
+
+    it "does not put the connection in a room" $ do
+      rooms (serverState server) `shouldBe` Map.empty
+      getRoomId "first" (serverState server) `shouldBe` Nothing
+
+  describe "removeClient" $ do
+    let roomState = initialRoomState ["leaver", "stayer"]
+    let server =
+          onServerState
+            ( setStateInRoom "abcd" roomState
+                . moveClientToRoom "abcd" "leaver"
+                . moveClientToRoom "abcd" "stayer"
+            )
+            (serverWith ["leaver", "stayer", "waiting"])
+    let removed = removeClient "leaver" server
+
+    it "forgets the client" $
+      Map.keys (clientsById removed) `shouldBe` ["stayer", "waiting"]
+
+    it "takes the connection out of its room" $ do
+      getRoomConnIds "abcd" (serverState removed) `shouldBe` ["stayer"]
+      getRoomId "leaver" (serverState removed) `shouldBe` Nothing
+      getRoomId "stayer" (serverState removed) `shouldBe` Just "abcd"
+
+    it "takes a connection out of the lobby" $
+      lobby (serverState (removeClient "waiting" server)) `shouldBe` []
+
+    it "keeps the game state of the room, even once it is empty" $ do
+      let emptied = removeClient "stayer" removed
+      getRoomConnIds "abcd" (serverState emptied) `shouldBe` []
+      getStateInRoom "abcd" (serverState emptied) `shouldBe` Just roomState
+
+    it "changes nothing for an unknown connection" $ do
+      let unchanged = removeClient "stranger" server
+      clientsById unchanged `shouldBe` clientsById server
+      serverState unchanged `shouldBe` serverState server
+
   describe "serverStateReducer" $ do
     let g = mkStdGen 1
     let reducer = serverStateReducer testReducer (testInitializer) g
