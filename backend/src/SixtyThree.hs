@@ -133,6 +133,18 @@ partner p =
     PlayerThree -> PlayerOne
     PlayerFour -> PlayerTwo
 
+hasPassed :: Map Player Bool -> Player -> Bool
+hasPassed passed player = Map.findWithDefault False player passed
+
+-- Passing is final for the round, so the auction's turn skips anyone who has
+-- passed. Bidding ends at three passes, so someone is always left to find;
+-- the fallback only keeps this total.
+nextBidder :: Map Player Bool -> Player -> Player
+nextBidder passed player =
+  fromMaybe player $ List.find (not . hasPassed passed) clockwise
+  where
+    clockwise = take (length players) $ drop 1 $ List.iterate enumNext player
+
 maybeFinishRound :: GameState -> GameState
 maybeFinishRound state =
   if null allHands
@@ -232,6 +244,7 @@ reducerSafe state (player, action)
     -- fourth pass would make getBiddingComplete false again.
     Bid _ | getBiddingComplete state -> biddingIsOver
     BidPass | getBiddingComplete state -> biddingIsOver
+    Bid _ | hasPassed (bidPassed state) player -> Left "You have already passed this round."
     Bid amount ->
       if amount /= 126 && (amount > 63 || amount < 25)
         then Left "Bid must be between 25 and 63, or double 63 (126)."
@@ -241,7 +254,7 @@ reducerSafe state (player, action)
           _ ->
             -- A double 63 ends the bidding, so its bidder stays in control,
             -- whether or not anyone bid before them.
-            let nextInControl = if amount == 126 then player else enumNext player
+            let nextInControl = if amount == 126 then player else nextBidder (bidPassed state) player
              in Right state {currentBid = Just (player, amount), playerInControl = nextInControl}
     BidPass ->
       let newBidPassed = Map.insert player True (bidPassed state)
@@ -249,7 +262,7 @@ reducerSafe state (player, action)
             then state {currentBid = Just (dealer state, 25), bidPassed = newBidPassed}
             else state {bidPassed = newBidPassed}
           winner = maybe player id $ fst <$> currentBid newState
-      in Right newState { playerInControl = if getBiddingComplete newState then winner else enumNext player}
+      in Right newState { playerInControl = if getBiddingComplete newState then winner else nextBidder newBidPassed player}
     Play card ->
       let
         hand = Map.findWithDefault [] player (hands state)
