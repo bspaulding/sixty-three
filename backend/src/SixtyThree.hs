@@ -213,14 +213,21 @@ reducerSafe state (player, action)
       case trump state of
         Just t ->
           let partner' = partner player
-              newHand = Map.findWithDefault [] partner' (hands state) ++ cards
-              newPlayerHand = Set.toList $ Set.difference (Set.fromList (Map.findWithDefault [] player (hands state))) (Set.fromList cards)
+              playerHand = getHand player state
+              passed = Set.fromList cards
+              newHand = getHand partner' state ++ cards
+              newPlayerHand = Set.toList $ Set.difference (Set.fromList playerHand) passed
               newHands = Map.insert player newPlayerHand $ Map.insert partner' newHand (hands state)
-              playerHasAce = Set.member (FaceCard t Ace) (Set.fromList (getHand player state))
-              passingTheJoker = Set.member Joker (Set.fromList cards)
-           in if not playerHasAce && passingTheJoker
-                 then Left "You cannot pass the joker if you do not have the ace."
-                 else Right state {hands = newHands}
+              playerHasAce = FaceCard t Ace `elem` playerHand
+              passingTheJoker = Set.member Joker passed
+              -- The cards are appended to the partner's hand, so anything not
+              -- held, or listed twice, would add a second copy to the game.
+              result
+                | not (all (`elem` playerHand) cards) = Left "You can only pass cards in your hand."
+                | Set.size passed /= length cards = Left "You cannot pass the same card more than once."
+                | not playerHasAce && passingTheJoker = Left "You cannot pass the joker if you do not have the ace."
+                | otherwise = Right state {hands = newHands}
+           in result
         Nothing -> Left "You cannot pass cards until trump has been selected."
     Discard cards ->
       case trump state of
