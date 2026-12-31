@@ -945,10 +945,11 @@ playAllDiscards state =
 -- The test player below only ever makes legal moves, and picks among them at
 -- random. All of its choices, and the deals, come from a single seed.
 
+-- The state at each stage of a round, and the points each player took in it.
 data RoundLog = RoundLog
-  { logDealer :: !Player,
-    logOpener :: !Player,
-    logHandsAfterShedding :: !(Map Player [Card]),
+  { logDealt :: !GameState,
+    logPicked :: !GameState,
+    logShed :: !GameState,
     logScores :: !(Map Player Integer)
   }
 
@@ -973,16 +974,32 @@ checkGame (Right (GameLog rounds end)) =
     [ counterexample "the points taken in a round do not add up to 63" $
         map (sum . Map.elems . logScores) rounds === map (const 63) rounds,
       counterexample "a player does not hold six cards after shedding" $
-        map (map length . Map.elems . logHandsAfterShedding) rounds
-          === map (const [6, 6, 6, 6]) rounds,
+        map (handSizes . logShed) rounds === map (const [6, 6, 6, 6]) rounds,
+      counterexample "picking trump did not empty the kitty" $
+        map (getKitty . logPicked) rounds === map (const []) rounds,
+      counterexample "the bid winner does not hold the kitty's five cards" $
+        map (handSizes . logPicked) rounds === map (sizesWithKitty . logPicked) rounds,
+      counterexample "the bid winner does not have the turn after picking trump" $
+        map (Just . getCurrentPlayer . logPicked) rounds
+          === map (fmap fst . getBid . logPicked) rounds,
+      counterexample "a round did not start with bidding open" $
+        map (getBiddingComplete . logDealt) rounds === map (const False) rounds,
       counterexample "the deal did not pass to the left after each round" $
-        map logDealer rounds
+        map (dealer . logDealt) rounds
           === take (length rounds) (List.iterate enumNext (dealer initialGameState)),
       counterexample "bidding did not open to the left of the dealer" $
-        map logOpener rounds === map (enumNext . logDealer) rounds,
+        map (getCurrentPlayer . logDealt) rounds
+          === map (enumNext . dealer . logDealt) rounds,
       counterexample ("the game ended without a team at 200: " <> show (getTotalScore end)) $
         uncurry max (getTotalScore end) >= 200
     ]
+
+handSizes :: GameState -> [Int]
+handSizes state = map (length . (`getHand` state)) players
+
+sizesWithKitty :: GameState -> [Int]
+sizesWithKitty state =
+  [if Just player == fmap fst (getBid state) then 17 else 12 | player <- players]
 
 randomGame :: StdGen -> Gen (Either String GameLog)
 randomGame gen =
@@ -1002,12 +1019,12 @@ playRound :: GameState -> Gen (Either String (RoundLog, GameState))
 playRound dealt =
   playUntil 100 getBiddingComplete chooseBid dealt
     `andThen` playUntil 1 (isJust . getTrump) chooseTrump
-    `andThen` playUntil 200 getAllPlayersDiscarded chooseShed
-    `andThen` \shed ->
-      playUntil 24 isScored choosePlay shed `andThen` \end ->
-        pure $ case getLastRound end of
-          Nothing -> Left "the round was not scored"
-          Just (_, scores) -> Right (RoundLog (dealer dealt) (getCurrentPlayer dealt) (hands shed) scores, end)
+    `andThen` \picked ->
+      playUntil 200 getAllPlayersDiscarded chooseShed picked `andThen` \shed ->
+        playUntil 24 isScored choosePlay shed `andThen` \end ->
+          pure $ case getLastRound end of
+            Nothing -> Left "the round was not scored"
+            Just (_, scores) -> Right (RoundLog dealt picked shed scores, end)
   where
     isScored state = length (previousRounds state) > length (previousRounds dealt)
 
