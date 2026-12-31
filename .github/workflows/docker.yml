@@ -1,23 +1,42 @@
 name: Docker
 
+# The single entry point for CI: runs both test suites, then builds the image.
+# The image is only published on push, and only after both suites pass.
 on:
   push:
     branches: [ main ]
     tags:
       - v*
+  pull_request:
+    branches: [ main ]
 
 jobs:
-  docker-image:
+  haskell:
+    uses: ./.github/workflows/haskell.yml
 
+  elm:
+    uses: ./.github/workflows/elm.yml
+
+  docker-image:
+    # No `if:` here on purpose: a failed or skipped test job skips this one.
+    needs: [haskell, elm]
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v2
-    - uses: docker/build-push-action@v1
-      with:
-        username: ${{ secrets.DOCKER_USERNAME }}
-        password: ${{ secrets.DOCKER_PASSWORD }}
-        repository: bspaulding/sixty-three
-        tag_with_ref: true
-
-
+    - uses: actions/checkout@v4
+    - name: Build image
+      run: docker build --tag sixty-three:ci .
+    - name: Smoke test image
+      run: |
+        docker run --detach --name sixty-three --publish 8080:80 sixty-three:ci
+        curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors \
+          http://localhost:8080/ > /dev/null || { docker logs sixty-three; exit 1; }
+    - name: Publish image
+      if: github.event_name == 'push'
+      env:
+        DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      run: |
+        echo "$DOCKER_PASSWORD" | docker login --username "$DOCKER_USERNAME" --password-stdin
+        docker tag sixty-three:ci "bspaulding/sixty-three:$GITHUB_REF_NAME"
+        docker push "bspaulding/sixty-three:$GITHUB_REF_NAME"
