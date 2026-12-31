@@ -228,6 +228,10 @@ reducerSafe state (player, action)
                           }
                     else Left "You must keep at least six cards in your hand."
   | playerInControl state == player = case action of
+    -- The auction is closed once won: a later bid would hand the turn on, and a
+    -- fourth pass would make getBiddingComplete false again.
+    Bid _ | getBiddingComplete state -> biddingIsOver
+    BidPass | getBiddingComplete state -> biddingIsOver
     Bid amount ->
       if amount /= 126 && (amount > 63 || amount < 25)
         then Left "Bid must be between 25 and 63, or double 63 (126)."
@@ -308,3 +312,5 @@ reducerSafe state (player, action)
     _ -> Right state
   | playerInControl state /= player = Left "It is not your turn!"
   | otherwise = Right state
+  where
+    biddingIsOver = Left "Bidding is over."
