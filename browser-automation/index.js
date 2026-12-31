@@ -1,239 +1,412 @@
+// Acceptance test: four bots play a full game through the browser UI.
+// Exits 0 only if the game finishes and every invariant holds.
 const playwright = require("playwright");
+const {
+  HAND_SIZE,
+  randomSuit,
+  chooseShedding,
+  chooseCardToPlay,
+} = require("./strategy");
 
-async function signIn(page, name, roomId) {
-  await page.fill("input#player-name", name);
-  await page.click("button#submit-player-name");
+// Override when the app is served elsewhere, e.g. by the backend itself.
+const APP_URL = process.env.APP_URL ?? "http://localhost:3001";
+const HEADLESS = true;
+const PLAYER_NAMES = ["one", "two", "three", "four"];
+const WINNING_SCORE = 200;
+// Every round scores points, so a healthy game ends well within this.
+const MAX_MOVES = 1500;
+// How long the server or a page may take before we call it stuck.
+const TIMEOUT_MS = 10000;
+const POLL_MS = 50;
 
-  if (!roomId) {
-    await page.click("button#create-room");
-  } else {
-    await page.fill('input[name="room-id"]', roomId);
-    await page.click("button#join-room");
-  }
-  await page.waitForSelector("#room-id");
-  const roomIdHandle = await page.$("#room-id");
-  const readRoomId = await roomIdHandle.evaluate((node) => node.innerText);
+class TestFailure extends Error {}
 
-  return { roomId: readRoomId };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Resolves true once the predicate holds, or false after TIMEOUT_MS.
+async function eventually(predicate, deadline = Date.now() + TIMEOUT_MS) {
+  if (await predicate()) return true;
+  if (Date.now() > deadline) return false;
+  await sleep(POLL_MS);
+  return eventually(predicate, deadline);
 }
 
-async function signInOnNewPage(context, name, roomId) {
-  const url = "http://localhost:3001";
-  const page = await context.newPage();
-  await page.goto(url);
-  return { page, ...(await signIn(page, name, roomId)) };
-}
+// ---- Reading pages ----
 
-(async () => {
-  const headless = true;
-  const exitOnGameOver = true;
+// Reads everything we care about in one go, so it is internally consistent.
+const snapshot = (page) =>
+  page.evaluate(() => {
+    const textsOf = (selector) =>
+      [...document.querySelectorAll(selector)].map((el) => el.textContent);
+    return {
+      text: document.body.innerText,
+      errors: textsOf(".error"),
+      hand: [...document.querySelectorAll(".player-hand-view .card")].map(
+        (el) => el.id
+      ),
+      trump: textsOf("#trump-suit").join("").toLowerCase(),
+      scores: textsOf(".scores tbody td").map(Number),
+    };
+  });
 
-  const browserType = "chromium";
-  const browser = await playwright[browserType].launch({ headless });
-  const context = await browser.newContext();
+// The first marker found on the page tells us what the player is looking at.
+const PHASE_MARKERS = [
+  ["gameOver", "Game is Over!"],
+  ["waitBid", "Waiting for a bid from"],
+  ["bid", "Enter Bid:"],
+  ["waitTrump", "waiting on trump to be selected"],
+  ["pickTrump", "Please select a trump suit"],
+  ["discard", "click on cards to select them"],
+  ["waitDiscard", "you have discarded"],
+  ["play", "click a card to play it"],
+  ["waitPlay", "to play a card"],
+];
 
-  const { page: pageOne, roomId } = await signInOnNewPage(context, "one");
-  const { page: pageTwo } = await signInOnNewPage(context, "two", roomId);
-  const { page: pageThree } = await signInOnNewPage(context, "three", roomId);
-  const { page: pageFour } = await signInOnNewPage(context, "four", roomId);
-  const pages = [pageOne, pageTwo, pageThree, pageFour];
-  const pageNames = ["one", "two", "three", "four"];
+const phaseOf = ({ text }) =>
+  PHASE_MARKERS.find(([, marker]) => text.includes(marker))?.[0] ?? "unknown";
 
-  await pages[0].click("#start-game");
+// ---- Failures ----
 
-  let playersDone = 0;
-  while (playersDone < 4) {
-    playersDone = 0;
-    for (let i = 0; i < pages.length; i += 1) {
-      let isDone = await nextMove(pages[i], pageNames[i]);
-      playersDone += isDone ? 1 : 0;
-      console.log("");
-    }
-  }
-  console.log("Game is over.");
-  if (exitOnGameOver) {
-    browser.close();
-  }
-})();
+const describePage = (player, view) =>
+  [
+    `--- page of player "${player.name}" ---`,
+    view.text.trim() || "(empty page)",
+    `cards in hand: ${view.hand.join(", ") || "(none)"}`,
+  ].join("\n");
 
-async function nextMove(page, pageId) {
-  console.log(`${pageId} takes a turn...`);
-  await page.bringToFront();
-
-  if (await page.$(".error")) {
-    const errorMsg = await page.$eval(".error", (e) => e.innerText);
-    console.log(`${pageId} is seeing an error message: '${errorMsg}'`);
-    return true;
-  }
-
-  const pageContent = await page.content();
-
-  // are we bidding?
-  if (pageContent.indexOf("Waiting for a bid from") >= 0) {
-    console.log(`${pageId} is waiting to bid`);
-    return false;
-  }
-
-  const enterBidHandle = await page.$('input[id="enter-bid"]');
-  if (enterBidHandle) {
-    if (pageContent.indexOf("The bid belongs to") >= 0) {
-      console.log(`${pageId} is not the first to bid, passing...`);
-      await page.click("button#pass-bid");
-    } else {
-      console.log(`${pageId} is the first to bid, bidding 25`);
-      await page.fill('input[id="enter-bid"]', "25");
-      await page.click("#submit-bid");
-    }
-    return false;
-  }
-
-  if (pageContent.indexOf("waiting on trump to be selected") >= 0) {
-    console.log(`${pageId} is waiting on trump to be selected`);
-    return false;
-  } else if (pageContent.indexOf("Please select a trump suit") >= 0) {
-    const suit = randomSuit();
-    console.log(`${pageId} is selecting trump as ${suit}`);
-    await page.click(`#select-trump-${suit}`);
-    return false;
-  }
-
-  if (
-    pageContent.indexOf("trump is") >= 0 &&
-    pageContent.indexOf("you have discarded") < 0 &&
-    pageContent.indexOf("to play a card") < 0 &&
-    pageContent.indexOf("click a card to play it") < 0
-  ) {
-    const trumpSuit = await page.$eval("#trump-suit", (el) =>
-      el.innerText.toLowerCase()
-    );
-    console.log(`${pageId} sees that trump is ${trumpSuit}, discarding...`);
-    const cardIds = (
-      await page.locator(".card").evaluateAll((cards) => cards.map((c) => c.id))
-    ).filter((id) => id.length);
-    console.log(`${pageId} has cards ${cardIds}`);
-    const nonTrumpCards = cardIds.filter((c) => !isTrump(trumpSuit, c));
-    // TODO: need to leave at least six cards, cards - nonTrumpCards >= 6
-    const numTrump = cardIds.length - nonTrumpCards.length;
-
-    // discard non trump
-    const numCardsToDiscard = numTrump - 6 + nonTrumpCards.length;
-    console.log(
-      `${pageId} has ${numTrump} trump cards, ${nonTrumpCards.length} non-trump. Discarding ${numCardsToDiscard} non trump cards.`
-    );
-    const cardIdsToDiscard = nonTrumpCards.slice(0, numCardsToDiscard);
-    console.log(`${pageId} discarding cards ${cardIdsToDiscard}`);
-    if (cardIdsToDiscard.length > 0) {
-      for (let i = 0; i < cardIdsToDiscard.length; i += 1) {
-        await page.click(`#${cardIdsToDiscard[i]}`);
-      }
-      await page.click("#discard-cards");
-    }
-
-    if (numTrump > 6) {
-      // we have too many trump, need to pass some cards
-      const numCardsToPass = numTrump - 6;
-      const trumpCards = cardIds.filter((c) => isTrump(trumpSuit, c));
-      const cardIdsToPass = trumpCards.slice(0, numCardsToPass);
-      console.log(
-        `${pageId} has too many trump, passing cards: ${cardIdsToPass}`
-      );
-      for (let i = 0; i < cardIdsToPass.length; i += 1) {
-        await page.click(`#${cardIdsToPass[i]}`);
-      }
-      await page.click("#pass-cards");
-    }
-
-    return false;
-  }
-
-  if (pageContent.indexOf("you have discarded") >= 0) {
-    console.log(`${pageId} is waiting for others to finish discarding`);
-    return false;
-  }
-
-  if (pageContent.indexOf("click a card to play it") >= 0) {
-    console.log(`${pageId} sees it is their turn to play a card`);
-    const trumpSuit = await page.$eval("#trump-suit", (el) =>
-      el.innerText.toLowerCase()
-    );
-    const cardIds = await page
-      .locator(".player-hand-view .card")
-      .evaluateAll((es) => es.map((e) => e.id));
-    console.log(`${pageId} cardIds = ${cardIds}`);
-    if (!cardIds || cardIds.length === 0) {
-      console.log(
-        `${pageId} thinks it should play a card, but has no cards to play`
-      );
-      return true;
-    }
-    const trumpIds = cardIds.filter((c) => isTrump(trumpSuit, c));
-    const cardId = trumpIds.length ? trumpIds[0] : cardIds[0];
-    console.log(`${pageId} is about to play card ${cardId}`);
-    await page.click(`#${cardId}`);
-    return false;
-  }
-
-  if (pageContent.indexOf("to play a card") >= 0) {
-    console.log(`${pageId} is waiting for a card to be played`);
-    return false;
-  }
-
-  if (pageContent.indexOf("Game is Over!") >= 0) {
-    console.log(`${pageId} sees the game is over. What fun!`);
-    const [teamOddScore, teamEvenScore] = await reportScore(page, pageId);
-    if (teamOddScore > teamEvenScore) {
-      if (pageId === "one" || pageId === "three") {
-        console.log(`${pageId} is excited to be a winner!`);
-      } else {
-        console.log(`${pageId} is sad to lose.`);
-      }
-    } else {
-      if (pageId === "one" || pageId === "three") {
-        console.log(`${pageId} is sad to lose.`);
-      } else {
-        console.log(`${pageId} is excited to be a winner!`);
-      }
-    }
-    return true;
-  }
-
-  console.log(`${pageId} doesn't know what else to do`);
-  return true;
-}
-
-async function reportScore(page, pageId) {
-  const scores = await page
-    .locator(".scores tbody>tr>td")
-    .evaluateAll((els) => els.map((e) => e.innerText));
-  console.log(`${pageId} sees a score of ${scores}`);
-  return scores;
-}
-
-function isTrump(trumpSuit, cardId) {
-  return (
-    cardId === "joker" ||
-    cardId.indexOf(trumpSuit) >= 0 ||
-    isOppositeFive(trumpSuit, cardId)
+async function failure(players, expected, actual) {
+  const pages = await Promise.all(
+    players.map(async (p) => describePage(p, await snapshot(p.page)))
+  );
+  const names = players.map((p) => `"${p.name}"`).join(", ");
+  return new TestFailure(
+    [
+      `Player ${names}: expected ${expected}, but ${actual}.`,
+      ...pages,
+    ].join("\n")
   );
 }
 
-function isOppositeFive(trumpSuit, cardId) {
-  return cardId === `facecard-${oppositeSuit(trumpSuit)}-five`;
+async function assertNoErrors(players) {
+  const views = await Promise.all(players.map((p) => snapshot(p.page)));
+  const bad = views.findIndex((view) => view.errors.length > 0);
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      "no error on the page",
+      `it shows: ${views[bad].errors.join("; ")}`
+    );
+  }
 }
 
-function oppositeSuit(suit) {
-  return {
-    hearts: "diamonds",
-    diamonds: "hearts",
-    clubs: "spades",
-    spades: "clubs",
-  }[suit];
+// ---- Server synchronization ----
+
+// Records the game messages a page receives, so that we can wait for the
+// server to answer a move instead of guessing with sleeps.
+function recordMessages(page) {
+  const messages = [];
+  page.on("websocket", (socket) =>
+    socket.on("framereceived", ({ payload }) => {
+      try {
+        const message = JSON.parse(payload);
+        if (["State", "ErrorResponse"].includes(message.type)) {
+          messages.push(message);
+        }
+      } catch {
+        // Not one of ours (e.g. the dev server's hot reload socket).
+      }
+    })
+  );
+  return messages;
 }
 
-function randomSuit() {
-  return randomOneOf(["hearts", "diamonds", "clubs", "spades"]);
+const nextFrame = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      )
+  );
+
+// Performs a server-bound action, then waits until the server has answered it
+// and every player has been sent the new state.
+async function sendAndSync(player, players, description, action) {
+  const seen = players.map((p) => p.messages.length);
+  const newMessages = (p) => p.messages.slice(seen[players.indexOf(p)]);
+  const received = (p) => newMessages(p).some((m) => m.type === "State");
+  const rejection = () =>
+    newMessages(player).find((m) => m.type === "ErrorResponse");
+
+  await action();
+
+  if (!(await eventually(() => received(player) || rejection()))) {
+    throw await failure(
+      [player],
+      `the server to answer after it ${description}`,
+      `nothing arrived within ${TIMEOUT_MS}ms`
+    );
+  }
+  if (rejection()) {
+    throw await failure(
+      [player],
+      `the server to accept that it ${description}`,
+      `it answered with an error: ${rejection().payload}`
+    );
+  }
+  if (!(await eventually(() => players.every(received)))) {
+    const missed = players.filter((p) => !received(p));
+    throw await failure(
+      missed,
+      `the new state after player "${player.name}" ${description}`,
+      `none arrived within ${TIMEOUT_MS}ms`
+    );
+  }
+  await Promise.all(players.map((p) => nextFrame(p.page)));
 }
 
-function randomOneOf(these) {
-  return these[Math.floor(Math.random() * these.length)];
+// ---- Moves ----
+
+const clickCards = (page, cardIds) =>
+  cardIds.reduce(
+    (previous, cardId) => previous.then(() => page.click(`#${cardId}`)),
+    Promise.resolve()
+  );
+
+const move = (description, action) => ({ description, action });
+
+function bidMove({ page }, view) {
+  return view.text.includes("The bid belongs to")
+    ? move("passed on the bid", () => page.click("#pass-bid"))
+    : move("bid 25", async () => {
+        await page.fill("#enter-bid", "25");
+        // Let the app re-render with the new bid before submitting it.
+        await nextFrame(page);
+        await page.click("#submit-bid");
+      });
 }
+
+function pickTrumpMove({ page }) {
+  const suit = randomSuit();
+  return move(`picked ${suit} as trump`, () =>
+    page.click(`#select-trump-${suit}`)
+  );
+}
+
+async function discardMove({ page, partner }, view) {
+  const partnerHand = (await snapshot(partner().page)).hand;
+  const { kind, cards } = chooseShedding(view.trump, view.hand, partnerHand);
+  return move(`chose to ${kind} ${cards.join(", ")}`, async () => {
+    await clickCards(page, cards);
+    await page.click(`#${kind}-cards`);
+  });
+}
+
+async function playMove(player, view) {
+  if (view.hand.length === 0) {
+    throw await failure(
+      [player],
+      "cards in hand on its turn to play",
+      "it has none"
+    );
+  }
+  const cardId = chooseCardToPlay(view.trump, view.hand);
+  return move(`played ${cardId}`, () => player.page.click(`#${cardId}`));
+}
+
+const MOVES = {
+  bid: bidMove,
+  pickTrump: pickTrumpMove,
+  discard: discardMove,
+  play: playMove,
+};
+
+// Once nobody has cards left to shed, everyone must hold exactly six.
+async function assertHandsAfterDiscarding(players) {
+  const views = await Promise.all(players.map((p) => snapshot(p.page)));
+  if (views.some((view) => phaseOf(view) === "discard")) return;
+  const bad = views.findIndex((view) => view.hand.length !== HAND_SIZE);
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      `${HAND_SIZE} cards once discarding and passing are done`,
+      `it holds ${views[bad].hand.length}`
+    );
+  }
+}
+
+// Returns { kind: "waiting" | "moved" | "gameOver" }; failures are thrown.
+async function nextMove(player, players) {
+  await player.page.bringToFront();
+  const view = await snapshot(player.page);
+  const phase = phaseOf(view);
+
+  if (phase === "gameOver") return { kind: "gameOver", scores: view.scores };
+  if (phase.startsWith("wait")) return { kind: "waiting" };
+  if (!MOVES[phase]) {
+    throw await failure([player], "a game screen", "it shows something else");
+  }
+
+  const { description, action } = await MOVES[phase](player, view);
+  console.log(`${player.name} ${description}`);
+  await sendAndSync(player, players, description, action);
+  await assertNoErrors(players);
+
+  // Every accepted move changes what its player sees.
+  const changed = await eventually(
+    async () =>
+      JSON.stringify(await snapshot(player.page)) !== JSON.stringify(view)
+  );
+  if (!changed) {
+    throw await failure(
+      [player],
+      `its page to change after it ${description}`,
+      "it stayed the same"
+    );
+  }
+  if (phase === "discard") await assertHandsAfterDiscarding(players);
+
+  return { kind: "moved" };
+}
+
+// ---- Game ----
+
+// Gives each player a turn, in order. Stops at the first failure.
+const takeTurns = (players) =>
+  players.reduce(
+    async (previous, player) => [
+      ...(await previous),
+      await nextMove(player, players),
+    ],
+    Promise.resolve([])
+  );
+
+async function assertFinalScores(players, outcomes) {
+  const scores = outcomes.map((outcome) => outcome.scores.join(" to "));
+  if (new Set(scores).size !== 1) {
+    throw await failure(
+      players,
+      "all four players to see the same score",
+      `they see ${scores.join(" / ")}`
+    );
+  }
+  if (!outcomes[0].scores.some((score) => score >= WINNING_SCORE)) {
+    throw await failure(
+      players,
+      `a team to have at least ${WINNING_SCORE} when the game is over`,
+      `the score is ${scores[0]}`
+    );
+  }
+  return scores[0];
+}
+
+// Plays until all four players see the game is over.
+async function playGame(players, moves = 0, lastMoveAt = Date.now()) {
+  const outcomes = await takeTurns(players);
+  await assertNoErrors(players);
+
+  if (outcomes.every((outcome) => outcome.kind === "gameOver")) {
+    return assertFinalScores(players, outcomes);
+  }
+
+  const moved = outcomes.filter((outcome) => outcome.kind === "moved").length;
+  if (moves + moved > MAX_MOVES) {
+    throw await failure(
+      players,
+      `the game to end within ${MAX_MOVES} moves`,
+      "it is still going"
+    );
+  }
+  if (moved === 0) {
+    if (Date.now() - lastMoveAt > TIMEOUT_MS) {
+      throw await failure(
+        players,
+        `someone to have a move, or all four to see "Game is Over!"`,
+        `nobody could move for ${TIMEOUT_MS}ms`
+      );
+    }
+    await sleep(POLL_MS);
+  }
+  return playGame(players, moves + moved, moved ? Date.now() : lastMoveAt);
+}
+
+// ---- Setup ----
+
+async function signIn(page, name, roomId) {
+  await page.goto(APP_URL);
+  await page.fill("#player-name", name);
+  await page.click("#submit-player-name");
+
+  if (roomId) {
+    await page.fill('input[name="room-id"]', roomId);
+    await page.click("#join-room");
+  } else {
+    await page.click("#create-room");
+  }
+  return page.locator("#room-id").innerText();
+}
+
+async function joinPlayer(context, name, roomId) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(TIMEOUT_MS);
+  const player = { name, page, messages: recordMessages(page) };
+  try {
+    return { player, roomId: await signIn(page, name, roomId) };
+  } catch (error) {
+    const [reason] = error.message.split("\n");
+    const expected = `to ${roomId ? "join" : "create"} a room at ${APP_URL}`;
+    // The page may not have loaded at all, so only dump it if we can.
+    const shown = await snapshot(page).then(
+      (view) => describePage(player, view),
+      () => "(page could not be read)"
+    );
+    throw new TestFailure(
+      `Player "${name}": expected ${expected}, but: ${reason}\n${shown}`
+    );
+  }
+}
+
+// Seats are assigned in join order, so partners joined two apart.
+const seat = (players) =>
+  players.map((player, i) => ({
+    ...player,
+    partner: () => players[(i + 2) % players.length],
+  }));
+
+async function joinPlayers(context) {
+  const [hostName, ...guestNames] = PLAYER_NAMES;
+  const host = await joinPlayer(context, hostName);
+  const guests = await guestNames.reduce(
+    async (previous, name) => [
+      ...(await previous),
+      (await joinPlayer(context, name, host.roomId)).player,
+    ],
+    Promise.resolve([])
+  );
+  return seat([host.player, ...guests]);
+}
+
+async function runTest(browser) {
+  const players = await joinPlayers(await browser.newContext());
+  const [host] = players;
+  await sendAndSync(host, players, "started the game", () =>
+    host.page.click("#start-game")
+  );
+  await assertNoErrors(players);
+  return playGame(players);
+}
+
+async function main() {
+  const browser = await playwright.chromium.launch({ headless: HEADLESS });
+  try {
+    const score = await runTest(browser);
+    console.log(`PASS: game is over, final score ${score}.`);
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((error) => {
+  const reason = error instanceof TestFailure ? error.message : error.stack;
+  console.error(`FAIL: ${reason}`);
+  process.exitCode = 1;
+});
