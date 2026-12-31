@@ -734,16 +734,14 @@ spec = do
       getCardInPlay PlayerFour <$> statePlayed `shouldBe` Right (Just card')
 
     it "disallows playing a card not in the player's hand" $ do
-      let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass)]
-      let state = playGame actions
+      let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+      let state = playAllDiscards $ playGame actions
       getCurrentPlayer state `shouldBe` PlayerFour
-      let notYourCard = Prelude.head $ getHand PlayerOne state
+      -- a trump, so that not holding it is the only thing wrong with the play
+      let notYourCard = Prelude.head $ filter (isTrump Hearts) (getHand PlayerOne state)
 
-      let state1 = reducer state (PlayerFour, Play notYourCard)
-      getCardInPlay PlayerFour state1 `shouldBe` Nothing
-      getHand PlayerOne state1 `shouldSatisfy` any (notYourCard ==)
-      getHand PlayerFour state1 `shouldSatisfy` not . any (notYourCard ==)
-      getCurrentPlayer state1 `shouldBe` PlayerFour
+      reducerSafe state (PlayerFour, Play notYourCard)
+        `shouldBe` Left "You cannot play a card that is not in your hand."
 
     it "cannot play a card if you already have a card in play" $ do
       let actions = [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
