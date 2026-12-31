@@ -129,7 +129,8 @@ spec = do
       playersByConnId <$> initializer g (connIds ++ ["qrst"]) `shouldBe` Right expectedPlayerMap
 
     it "should ensure connIds are unique" $ do
-      initializer g (take 2 connIds ++ take 2 connIds) `shouldBe` Left "Connection IDs must be unique! Got: [\"abcd\",\"efgh\",\"abcd\",\"efgh\"]"
+      initializer g ["wxyz", "qrst", "wxyz", "ijkl"]
+        `shouldBe` Left "Connection IDs must be unique! Got: [\"wxyz\",\"qrst\",\"wxyz\",\"ijkl\"]"
 
   describe "partner" $ do
     it "should always be your partners' partner" $
