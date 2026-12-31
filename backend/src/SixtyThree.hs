@@ -174,17 +174,28 @@ reducerSafeConns state connId action =
     Just player -> reducerSafe state (player, action)
     Nothing -> Left "You are not a player in the game!"
 
+-- A round is under way while anyone holds cards. Before the first deal
+-- (initializer) and after the last trick (maybeFinishRound) all hands are
+-- empty. "Anyone" matters: a single player can run out by passing cards.
+isRoundUnderWay :: GameState -> Bool
+isRoundUnderWay = not . all null . Map.elems . hands
+
+dealRound :: GameState -> GameState
+dealRound state =
+  let ((hand1, hand2, hand3, hand4, kitty'), g') = deal deck (g state)
+   in state
+        { hands = Map.fromList [(PlayerOne, hand1), (PlayerTwo, hand2), (PlayerThree, hand3), (PlayerFour, hand4)],
+          kitty = kitty',
+          g = g'
+        }
+
 reducerSafe :: GameState -> (Player, GameAction) -> Either String GameState
 reducerSafe state (player, action)
   | getGameOver state = Right state
   | dealer state == player && action == Deal =
-    let ((hand1, hand2, hand3, hand4, kitty'), g') = deal deck (g state)
-     in Right
-          state
-            { hands = Map.fromList [(PlayerOne, hand1), (PlayerTwo, hand2), (PlayerThree, hand3), (PlayerFour, hand4)],
-              kitty = kitty',
-              g = g'
-            }
+    if isRoundUnderWay state
+      then Left "Cards have already been dealt this round."
+      else Right (dealRound state)
   | isDiscardOrPassCards action = case action of
     PassCards cards ->
       case trump state of
