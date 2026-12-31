@@ -67,6 +67,21 @@ const phaseOf = ({ text }) =>
 
 // ---- Failures ----
 
+// Playwright errors end in a call log that says which control it was waiting
+// for and why. Keep that, without the color codes, repeats and stack trace.
+const reasonOf = (error) =>
+  [
+    ...new Set(
+      error.message
+        .replace(/\u001b\[\d+m/g, "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+    ),
+  ]
+    .slice(0, 8)
+    .join("\n");
+
 const describePage = (player, view) =>
   [
     `--- page of player "${player.name}" ---`,
@@ -74,10 +89,15 @@ const describePage = (player, view) =>
     `cards in hand: ${view.hand.join(", ") || "(none)"}`,
   ].join("\n");
 
-async function failure(players, expected, actual) {
-  const pages = await Promise.all(
-    players.map(async (p) => describePage(p, await snapshot(p.page)))
+// A page that is broken or gone must not hide the failure being reported.
+const readPage = (player) =>
+  snapshot(player.page).then(
+    (view) => describePage(player, view),
+    () => `--- page of player "${player.name}" could not be read ---`
   );
+
+async function failure(players, expected, actual) {
+  const pages = await Promise.all(players.map(readPage));
   const names = players.map((p) => `"${p.name}"`).join(", ");
   return new TestFailure(
     [
@@ -137,7 +157,15 @@ async function sendAndSync(player, players, description, action) {
   const rejection = () =>
     newMessages(player).find((m) => m.type === "ErrorResponse");
 
-  await action();
+  try {
+    await action();
+  } catch (error) {
+    throw await failure(
+      [player],
+      `the controls to work so that it ${description}`,
+      `using them failed: ${reasonOf(error)}`
+    );
+  }
 
   if (!(await eventually(() => received(player) || rejection()))) {
     throw await failure(
@@ -247,8 +275,8 @@ async function nextMove(player, players) {
   }
 
   const { description, action } = await MOVES[phase](player, view);
-  console.log(`${player.name} ${description}`);
   await sendAndSync(player, players, description, action);
+  console.log(`${player.name} ${description}`);
   await assertNoErrors(players);
 
   // Every accepted move changes what its player sees.
@@ -352,16 +380,8 @@ async function joinPlayer(context, name, roomId) {
   try {
     return { player, roomId: await signIn(page, name, roomId) };
   } catch (error) {
-    const [reason] = error.message.split("\n");
     const expected = `to ${roomId ? "join" : "create"} a room at ${APP_URL}`;
-    // The page may not have loaded at all, so only dump it if we can.
-    const shown = await snapshot(page).then(
-      (view) => describePage(player, view),
-      () => "(page could not be read)"
-    );
-    throw new TestFailure(
-      `Player "${name}": expected ${expected}, but: ${reason}\n${shown}`
-    );
+    throw await failure([player], expected, `it failed: ${reasonOf(error)}`);
   }
 }
 
