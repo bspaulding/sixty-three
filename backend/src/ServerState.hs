@@ -13,7 +13,9 @@ type RoomId = String
 
 type ConnId = String
 
-type Client = (ConnId, WS.Connection)
+-- | The connection type is a parameter so that tests can use () in place of a
+-- real websocket.
+type Client conn = (ConnId, conn)
 
 data ServerState a = ServerState
   { rooms :: Map.Map RoomId [ConnId],
@@ -24,15 +26,15 @@ data ServerState a = ServerState
   }
   deriving (Eq, Show)
 
-data ServerStateWS a = ServerStateWS
-  { clientsById :: Map.Map ConnId Client,
+data ServerStateWS conn a = ServerStateWS
+  { clientsById :: Map.Map ConnId (Client conn),
     serverState :: ServerState a
   }
 
 instance Show WS.Connection where
   show conn = "<wsconn>"
 
-newServerStateWS :: ServerStateWS a
+newServerStateWS :: ServerStateWS conn a
 newServerStateWS =
   ServerStateWS
     { clientsById = Map.empty,
@@ -49,13 +51,13 @@ newServerState =
       stateByRoom = Map.empty
     }
 
-addClient :: Client -> ServerStateWS a -> ServerStateWS a
+addClient :: Client conn -> ServerStateWS conn a -> ServerStateWS conn a
 addClient client s = s {clientsById = Map.insert (fst client) client (clientsById s)}
 
 addToLobby :: ConnId -> ServerState a -> ServerState a
 addToLobby connId s = s {lobby = connId : lobby s}
 
-connect :: Client -> ServerStateWS a -> ServerStateWS a
+connect :: Client conn -> ServerStateWS conn a -> ServerStateWS conn a
 connect client state =
   addClient
     client
@@ -73,7 +75,7 @@ removeFromRooms connId s =
       roomIdByConnId = Map.delete connId (roomIdByConnId s)
     }
 
-removeClient :: ConnId -> ServerStateWS a -> ServerStateWS a
+removeClient :: ConnId -> ServerStateWS conn a -> ServerStateWS conn a
 removeClient connId s =
   s
     { clientsById = Map.delete connId (clientsById s),
@@ -98,7 +100,7 @@ isRoomIdTaken roomId s = Map.member roomId (rooms s) || Map.member roomId (state
 getRoomId :: ConnId -> ServerState a -> Maybe RoomId
 getRoomId connId state = Map.lookup connId (roomIdByConnId state)
 
-getClients :: [ConnId] -> ServerStateWS a -> [Client]
+getClients :: [ConnId] -> ServerStateWS conn a -> [Client conn]
 getClients connIds s = Maybe.mapMaybe (\connId -> Map.lookup connId (clientsById s)) connIds
 
 getRoomConnIds :: RoomId -> ServerState a -> [ConnId]
