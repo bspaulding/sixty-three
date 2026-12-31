@@ -19,7 +19,9 @@ COPY frontend/vite.config.js vite.config.js
 RUN npm run build
 
 # Runner
-FROM ubuntu:18.04
+# Must match the Ubuntu release of the backend build image (22.04 for
+# fpco/stack-build:lts-23.7), or the binary fails to start on an older glibc.
+FROM ubuntu:22.04
 ENV PORT 80
 EXPOSE $PORT
 RUN mkdir -p /opt/app
