@@ -9,6 +9,7 @@ import Control.Exception (SomeException, catch, throwIO, try)
 import Control.Monad (replicateM, void)
 import Data.Aeson
 import Data.Aeson.Types (parseMaybe)
+import GHC.Clock (getMonotonicTimeNSec)
 import qualified Data.Map as Map
 import qualified Data.Text as T
 import GameAction
@@ -33,10 +34,43 @@ withServer action = do
   testWithApplication (pure server) action
 
 newApp :: IO Application
-newApp = do
+newApp = newAppWith (CpuDelay 0)
+
+newAppWith :: CpuDelay -> IO Application
+newAppWith delay = do
   setStdGen (mkStdGen 1)
   stateM <- newMVar newServerStateWS
-  pure (app stateM sixtyThree)
+  pure (app delay stateM sixtyThree)
+
+-- | Long enough to be told apart from the time a message takes.
+slow :: CpuDelay
+slow = CpuDelay 400000
+
+-- | One person playing three CPUs, who has just passed, so that the CPU in the
+-- next seat is to bid. The action gets the room and the connection.
+afterPassing :: CpuDelay -> (String -> WS.Connection -> IO a) -> IO a
+afterPassing delay action = do
+  server <- newAppWith delay
+  testWithApplication (pure server) $ \port ->
+    withClient port $ \conn -> do
+      room <- createRoom conn
+      _ <- dealHands room conn
+      send conn (GameAction BidPass)
+      _ <- receiveType "State" conn
+      action room conn
+
+-- | The seat to move in the next state sent.
+nextInControl :: WS.Connection -> IO Player
+nextInControl conn =
+  receiveType "State" conn >>= requireField "payload" >>= requireField "playerInControl"
+
+-- | How long the action took, in microseconds.
+timed :: IO a -> IO (Integer, a)
+timed action = do
+  before <- getMonotonicTimeNSec
+  result <- action
+  after <- getMonotonicTimeNSec
+  pure (fromIntegral (after - before) `div` 1000, result)
 
 -- | Connects a client, has it create a room and then leave in the given way,
 -- and reports the exception that ended its connection handler, if any.
@@ -232,6 +266,47 @@ spec = describe "app" $ do
           _ <- receiveType "PlayerNameChanged" newer
           withClient port $ \older ->
             void (resume token "tab-1" True "SessionTakenOver" older)
+
+  describe "CPU seats" $ do
+    it "play without being asked, sending the person only their own hand" $
+      withServer $ \port ->
+        withClient port $ \conn -> do
+          (connId, _) <- greeting conn
+          room <- createRoom conn
+          _ <- dealHands room conn
+          send conn (GameAction BidPass)
+          states <- replicateM 4 (receiveType "State" conn >>= requireField "payload")
+          mapM_ (ownSeatOnly connId) states
+          mapM (requireField "playerInControl") states
+            `shouldReturn` [PlayerTwo, PlayerThree, PlayerFour, PlayerTwo]
+
+    it "wait before moving" $
+      afterPassing slow $ \_ conn -> do
+        (waited, player) <- timed (nextInControl conn)
+        player `shouldBe` PlayerThree
+        waited `shouldSatisfy` (>= 300000)
+
+    it "do not hold up other requests while they wait" $
+      afterPassing (CpuDelay 2000000) $ \_ conn -> do
+        send conn (SetPlayerName "Ada")
+        (waited, _) <- timed (receiveType "PlayerNameChanged" conn)
+        waited `shouldSatisfy` (< 1000000)
+
+    it "start the wait again when the game changes under them" $
+      afterPassing slow $ \_ conn -> do
+        threadDelay 200000
+        -- A late confirmation is accepted, and is sent back as a state.
+        send conn (GameAction Confirm)
+        nextInControl conn `shouldReturn` PlayerTwo
+        (waited, player) <- timed (nextInControl conn)
+        player `shouldBe` PlayerThree
+        waited `shouldSatisfy` (>= 300000)
+
+    it "stop once the room is dropped" $
+      afterPassing slow $ \room conn -> do
+        send conn (LeaveRoom room)
+        _ <- receiveType "LeftRoom" conn
+        timeout 1200000 (WS.receiveData conn :: IO T.Text) `shouldReturn` Nothing
 
   it "refuses to restart a game" $
     withServer $ \port ->

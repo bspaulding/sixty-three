@@ -40,6 +40,8 @@ testGame =
       gameInitializer = testInitializer,
       gameView = TestView,
       gameHasSeat = \connId -> elem connId . connIds,
+      gameRenamePlayer = \_ _ state -> state,
+      gameCpuMove = \_ _ -> Nothing,
       gameSeatCount = 4
     }
 
@@ -49,7 +51,7 @@ serverWith = foldl (\server connId -> connect (connId, ()) server) newServerStat
 
 -- | A server holding one room, its seats set out, with nobody in it yet.
 seatedRoom :: RoomId -> ServerState a
-seatedRoom roomId = setSeats roomId (freeSeats 4) newServerState
+seatedRoom roomId = setSeats roomId (cpuSeats 4) newServerState
 
 -- | Applies a change to the part of the server that does not hold connections.
 onServerState :: (ServerState a -> ServerState a) -> ServerStateWS conn a -> ServerStateWS conn a
@@ -93,10 +95,13 @@ spec = do
     it "takes a connection out of the lobby" $
       lobby (serverState (removeClient "waiting" server)) `shouldBe` []
 
-    it "keeps the game state of the room, even once it is empty" $ do
-      let emptied = removeClient "stayer" removed
-      getRoomConnIds "abcd" (serverState emptied) `shouldBe` []
-      getStateInRoom "abcd" (serverState emptied) `shouldBe` Just roomState
+    it "drops the room and its game once it is empty" $ do
+      let emptied = serverState (removeClient "stayer" (removeClient "leaver" server))
+      getStateInRoom "abcd" emptied `shouldBe` Nothing
+      Map.member "abcd" (rooms emptied) `shouldBe` False
+
+    it "keeps them while someone is still in it" $
+      getStateInRoom "abcd" (serverState (removeClient "leaver" server)) `shouldBe` Just roomState
 
     it "changes nothing for an unknown connection" $ do
       let unchanged = removeClient "stranger" server
@@ -119,7 +124,7 @@ spec = do
         msgs
           `shouldBe` Right
             [ (connId, SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown")])),
-              (connId, SocketResponse.SeatsChanged [PersonSeat connId, FreeSeat, FreeSeat, FreeSeat])
+              (connId, SocketResponse.SeatsChanged [PersonSeat connId, CpuSeat, CpuSeat, CpuSeat])
             ]
 
       -- The generator for seed 1 draws "lcbg" first.
@@ -213,11 +218,6 @@ spec = do
               [(connId, joined), (connId, SocketResponse.State (TestView connId playing))]
             )
 
-      it "cannot join their own room once its game has ended" $ do
-        let departed = Map.fromList [("lcbg", [SocketResponse.Departure "gone" "Gone"])]
-        joinAgain both {departures = departed}
-          `shouldBe` Left "The game in room 'lcbg' has ended because a player left."
-
     describe "SetPlayerName" $ do
       let request = SetPlayerName "Bradley"
 
@@ -267,14 +267,14 @@ spec = do
       it "runs the initializer and updates the room state" $ do
         let initialState = moveClientToRoom roomId connId (seatedRoom roomId)
         let result = reducer initialState connId (InitRoom roomId)
-        let expectedState = testInitializer g [connId]
+        let expectedState = testInitializer g [connId, "cpu-2", "cpu-3", "cpu-4"]
         (getStateInRoom roomId . fst <$> result) `shouldBe` Just <$> expectedState
         snd <$> result `shouldBe` (\s -> [(connId, SocketResponse.State (TestView connId s))]) <$> expectedState
 
       let needsTwo =
             testGame
               { gameInitializer = \gen ids ->
-                  if length ids < 2 then Left "not enough players" else testInitializer gen ids
+                  if "other" `notElem` ids then Left "not enough players" else testInitializer gen ids
               }
       let alone = moveClientToRoom roomId connId (seatedRoom roomId)
       let initWith game state = serverStateReducer game g state connId (InitRoom roomId)
@@ -285,7 +285,7 @@ spec = do
       it "can be tried again after the initializer fails" $ do
         let joined = moveClientToRoom roomId "other" alone
         (getStateInRoom roomId . fst <$> initWith needsTwo joined)
-          `shouldBe` Right (Just (initialRoomState [connId, "other"]))
+          `shouldBe` Right (Just (initialRoomState [connId, "other", "cpu-3", "cpu-4"]))
 
       it "does not restart a game that the room already has" $ do
         let playing = setStateInRoom roomId (TestState "updated" [connId]) alone

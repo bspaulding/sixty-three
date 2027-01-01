@@ -28,6 +28,9 @@ testGame =
         if length connIds < 4 then Left "Too few." else Right (TestState connIds),
       gameView = \_ state -> state,
       gameHasSeat = \connId (TestState players) -> connId `elem` players,
+      gameRenamePlayer = \old new (TestState players) ->
+        TestState [if player == old then new else player | player <- players],
+      gameCpuMove = \_ _ -> Nothing,
       gameSeatCount = 4
     }
 
@@ -82,18 +85,18 @@ resumedSeats connId server =
 spec :: Spec
 spec = describe "seats" $ do
   describe "taking one" $ do
-    it "gives a new room four, with the creator in the first" $ do
+    it "gives a new room four, with the creator in the first and CPUs in the rest" $ do
       let (server, outputs) = request "a" CreateRoom (open "a" newServerStateWS)
-      seated server `shouldBe` [person "a", FreeSeat, FreeSeat, FreeSeat]
+      seated server `shouldBe` [person "a", CpuSeat, CpuSeat, CpuSeat]
       to "a" outputs
-        `shouldContain` [SeatsChanged [person "a", FreeSeat, FreeSeat, FreeSeat]]
+        `shouldContain` [SeatsChanged [person "a", CpuSeat, CpuSeat, CpuSeat]]
 
-    it "gives each joiner the first free one" $
+    it "gives each joiner the first CPU's" $
       seated four `shouldBe` map person ["a", "b", "c", "d"]
 
     it "tells everyone in the room, once each" $ do
       let (_, outputs) = request "c" (JoinRoom room) (open "c" (roomOf ["a", "b"]))
-          now = SeatsChanged [person "a", person "b", person "c", FreeSeat]
+          now = SeatsChanged [person "a", person "b", person "c", CpuSeat]
       map (\sid -> filter (== now) (to sid outputs)) ["a", "b", "c"]
         `shouldBe` [[now], [now], [now]]
 
@@ -102,18 +105,18 @@ spec = describe "seats" $ do
 
     it "takes no second one on joining again" $
       seated (sending "b" (JoinRoom room) (roomOf ["a", "b"]))
-        `shouldBe` [person "a", person "b", FreeSeat, FreeSeat]
+        `shouldBe` [person "a", person "b", CpuSeat, CpuSeat]
 
   describe "leaving before the game" $ do
     let (left, outputs) = request "b" (LeaveRoom room) four
-        now = [person "a", FreeSeat, person "c", person "d"]
+        now = [person "a", CpuSeat, person "c", person "d"]
 
-    it "frees the seat and tells those still there" $ do
+    it "returns the seat to the CPU and tells those still there" $ do
       seated left `shouldBe` now
       to "a" outputs `shouldContain` [SeatsChanged now]
       to "b" outputs `shouldBe` [LeftRoom]
 
-    it "gives the free seat to the next to join" $
+    it "gives the CPU's seat to the next to join" $
       seated (enters "e" left) `shouldBe` map person ["a", "e", "c", "d"]
 
     it "gives the seat to whoever has waited longest for one" $
@@ -136,9 +139,9 @@ spec = describe "seats" $ do
       map (`to` outputs) ["a", "b", "c", "d"]
         `shouldBe` replicate 4 [SeatsChanged now]
 
-    it "moves a person to a free seat" $
+    it "moves a person to a CPU's seat" $
       seated (sending "a" (swap 1 4) (roomOf ["a", "b"]))
-        `shouldBe` [FreeSeat, person "b", FreeSeat, person "a"]
+        `shouldBe` [CpuSeat, person "b", CpuSeat, person "a"]
 
     it "is open to someone without a seat" $
       seated (sending "e" (swap 1 2) (enters "e" four))
@@ -172,12 +175,44 @@ spec = describe "seats" $ do
       getStateInRoom room (serverState (sending "a" (InitRoom room) (sending "a" (swap 2 3) four)))
         `shouldBe` Just (TestState ["a", "c", "b", "d"])
 
-    it "does not count someone who is away" $ do
-      let (server, outputs) = request "a" (InitRoom room) (disconnect "c" four)
-      to "a" outputs `shouldBe` [ErrorResponse "Too few."]
-      getStateInRoom room (serverState server) `shouldBe` Nothing
+    it "fills the seats without a person with CPUs" $
+      getStateInRoom room (serverState (sending "a" (InitRoom room) (sending "a" (swap 1 3) (roomOf ["a"]))))
+        `shouldBe` Just (TestState ["cpu-1", "cpu-2", "a", "cpu-4"])
 
-  it "forgets the seats of a room it drops" $ do
-    let started = sending "a" (InitRoom room) four
-        emptied = foldl (\server sid -> sending sid (LeaveRoom room) server) started ["a", "b", "c", "d"]
-    Map.member room (seatsByRoom (serverState emptied)) `shouldBe` False
+    it "is refused while a seated person is disconnected, naming them" $ do
+      let (server, outputs) = request "a" (InitRoom room) (disconnect "c" four)
+      to "a" outputs `shouldBe` [ErrorResponse "Cannot start while c is disconnected."]
+      getStateInRoom room (serverState server) `shouldBe` Nothing
+      seated server `shouldBe` seated four
+
+    it "names everyone who is disconnected" $
+      to "a" (snd (request "a" (InitRoom room) (disconnect "b" (disconnect "c" four))))
+        `shouldBe` [ErrorResponse "Cannot start while b and c are disconnected."]
+
+    it "is not held up by a watcher who is disconnected" $
+      getStateInRoom room (serverState (sending "a" (InitRoom room) (disconnect "e" (enters "e" four))))
+        `shouldBe` Just (TestState ["a", "b", "c", "d"])
+
+  it "leaves a CPU's seat alone when someone joins a game under way" $ do
+    let playing = sending "a" (InitRoom room) (roomOf ["a"])
+    seated (enters "b" playing) `shouldBe` [person "a", CpuSeat, CpuSeat, CpuSeat]
+
+  describe "a room with no people left" $ do
+    let everyoneLeaves ids server = foldl (\next sid -> sending sid (LeaveRoom room) next) server ids
+        dropped server = do
+          let state = serverState server
+          Map.member room (rooms state) `shouldBe` False
+          Map.member room (stateByRoom state) `shouldBe` False
+          Map.member room (seatsByRoom state) `shouldBe` False
+          Map.member room (departures state) `shouldBe` False
+          Map.member room (revisions state) `shouldBe` False
+
+    it "is dropped after a game" $
+      dropped (everyoneLeaves ["a", "b"] (sending "a" (InitRoom room) (roomOf ["a", "b"])))
+
+    it "is dropped before one" $
+      dropped (everyoneLeaves ["a", "b"] (roomOf ["a", "b"]))
+
+    it "is kept while someone is only disconnected" $
+      getRoomConnIds room (serverState (sending "a" (LeaveRoom room) (disconnect "b" (roomOf ["a", "b"]))))
+        `shouldBe` ["b"]

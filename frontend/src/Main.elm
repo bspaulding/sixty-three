@@ -69,7 +69,7 @@ type alias Model =
     , modals : Dict.Dict String Bool
     , session : Session
 
-    -- Who has given up a seat in this room's game, which is frozen if anyone.
+    -- Who has given up a seat in this room's game to a CPU.
     , departed : List WSMessage.Departure
 
     -- Who sits where in this room, and the seat tapped first of two to swap.
@@ -400,7 +400,6 @@ isMyPlay model =
                 && (mySeat model == Just state.playerInControl)
                 && (state.summary.winner == Nothing)
                 && (state.summary.finishedRound == Nothing)
-                && List.isEmpty model.departed
 
 
 handMode : Model -> Hand.Mode
@@ -788,42 +787,19 @@ winnerView model winner =
         [ text (playerName model first ++ " and " ++ playerName model second ++ " win!") ]
 
 
-{-| A game that someone has left: how it stood, and nothing left to do in it.
+{-| Who has given up their seat, if anyone has.
 -}
-frozenView : Model -> Html msg
-frozenView model =
-    div [ class "game-frozen" ]
-        [ div []
-            [ text (listed (List.map .name model.departed) ++ " left the game, so it cannot continue.") ]
-        , div [] [ text "Leave the game to start or join another." ]
-        , case model.gameState of
-            Just state ->
-                div []
-                    [ scoreView state
-                    , case state.summary.winner of
-                        Just winner ->
-                            winnerView (withDeparted model) winner
+departedView : Model -> Html msg
+departedView model =
+    case List.map .name model.departed of
+        [] ->
+            text ""
 
-                        Nothing ->
-                            text ""
-                    ]
+        [ gone ] ->
+            div [ class "departed" ] [ text (gone ++ " left the game. A CPU is playing their seat.") ]
 
-            Nothing ->
-                text ""
-        ]
-
-
-{-| The names of those who have left are still needed to describe their game.
--}
-withDeparted : Model -> Model
-withDeparted model =
-    { model
-        | playersById =
-            List.foldl
-                (\gone -> Dict.insert gone.connId (Player gone.connId gone.name))
-                model.playersById
-                model.departed
-    }
+        gone ->
+            div [ class "departed" ] [ text (listed gone ++ " left the game. CPUs are playing their seats.") ]
 
 
 leaveView : Model -> Html Msg
@@ -838,26 +814,24 @@ confirmLeaveView : Model -> Html Msg
 confirmLeaveView model =
     div [ class "confirm-leave" ]
         [ p [] [ text "Leave this game?" ]
-        , if isInLiveGame model then
-            p [] [ text "The others will not be able to go on with this game." ]
+        , if not (isPlaying model) then
+            text ""
+
+          else if Dict.size model.playersById == 1 then
+            p [] [ text "This game will end." ]
 
           else
-            text ""
+            p [] [ text "A CPU will take your seat." ]
         , button [ id "confirm-leave", onClick LeaveRoom ] [ text "Yes, leave" ]
         , button [ id "cancel-leave", onClick (ToggleModal LeaveGameModal) ] [ text "Stay" ]
         ]
 
 
-{-| Whether leaving would stop a game that others are still playing.
+{-| Whether this player has a seat in a game under way.
 -}
-isInLiveGame : Model -> Bool
-isInLiveGame model =
-    case ( model.connId, model.gameState ) of
-        ( Just connId, Just state ) ->
-            Dict.member connId state.playersByConnId && List.isEmpty model.departed
-
-        _ ->
-            False
+isPlaying : Model -> Bool
+isPlaying model =
+    mySeat model /= Nothing
 
 
 isModalOpen : Modal -> Model -> Bool
@@ -1117,7 +1091,7 @@ playerName_ playersByConnId gamePlayersByConnId player =
     in
     case Dict.get connId playersByConnId of
         Nothing ->
-            "Unknown"
+            Maybe.withDefault "Unknown" (WSMessage.cpuName connId)
 
         Just p ->
             p.name
@@ -1160,11 +1134,8 @@ roomView roomId model =
     div []
         [ div [] [ roomDescription roomId model ]
         , leaveView model
-        , if List.isEmpty model.departed then
-            seatView model
-
-          else
-            frozenView model
+        , departedView model
+        , seatView model
         ]
 
 

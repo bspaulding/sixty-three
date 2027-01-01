@@ -7,12 +7,13 @@
 -- - The Server takes a "safe" reducer for GameState, ie GameState -> GameAction -> Either String GameState
 -- - Server forwards all game actions to the reducer, updating the mVar for the room if Right
 -- - Each connection in the room is sent its own view of the new state, never the state itself
+-- - Each change to a game asks, after a pause, what its CPU seats would do next
 
-module Server (app) where
+module Server (CpuDelay (..), app) where
 
-import Control.Concurrent (MVar, modifyMVar_)
+import Control.Concurrent (MVar, forkIO, modifyMVar_, threadDelay)
 import Control.Exception (Handler (..), IOException, catches, finally, handle, throwIO)
-import Control.Monad (forever)
+import Control.Monad (forever, void)
 import Data.Aeson
 import qualified Data.Text as T
 import Data.UUID as UUID
@@ -31,8 +32,13 @@ import System.Random
 import Token
 import WaiAppStatic.Types (unsafeToPiece)
 
-app :: forall s action view. (ToJSON view, FromJSON action, Show action) => MVar (ServerStateWS Connection s) -> Game s action view -> Application
-app stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
+-- | How long a CPU seat waits before moving, in microseconds, so that people
+-- can follow.
+newtype CpuDelay = CpuDelay Int
+  deriving (Eq, Show)
+
+app :: forall s action view. (ToJSON view, FromJSON action, Show action) => CpuDelay -> MVar (ServerStateWS Connection s) -> Game s action view -> Application
+app (CpuDelay delay) stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
   where
     wsApp :: ServerApp
     wsApp pending_conn = do
@@ -54,15 +60,29 @@ app stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
             case (decode msg :: Maybe (SocketRequest action)) of
               Just socketRequest -> do
                 print socketRequest
-                modifyMVar_ stateM $ \state -> do
+                change $ \state -> do
                   stdGen <- newStdGen
-                  let (updated, outputs) = handleRequest game stdGen socketId socketRequest state
-                  mapM_ (uncurry reply) outputs
-                  return updated
+                  return (handleRequest game stdGen socketId socketRequest state)
               Nothing -> do
                 -- The message itself is not logged: it may hold a token.
                 putStrLn $ "Failed to parse message from " ++ socketId
                 reply client (ErrorResponse "Failed to parse message." :: SocketResponse view)
+
+    -- Applies a change while holding the lock, sends what it says to, and sets
+    -- a CPU turn going for each game that it moved on.
+    change :: (ServerStateWS Connection s -> IO (ServerStateWS Connection s, Outputs Connection view)) -> IO ()
+    change step = modifyMVar_ stateM $ \before -> do
+      (after, outputs) <- step before
+      mapM_ (uncurry reply) outputs
+      mapM_ (uncurry scheduleCpuTurn) (changedGames (serverState before) (serverState after))
+      return after
+
+    -- The wait is on a thread of its own, without the lock. The turn is not
+    -- taken if the game has changed by the end of it.
+    scheduleCpuTurn :: RoomId -> Revision -> IO ()
+    scheduleCpuTurn room revision = void . forkIO $ do
+      threadDelay delay
+      change (return . playCpuMove game room revision)
 
     -- Every connection ends with the client leaving, so that is not a failure of
     -- the handler. Anything else still propagates.

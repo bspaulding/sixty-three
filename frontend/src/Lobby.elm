@@ -49,11 +49,11 @@ seatsView config =
             ]
 
 
-{-| Someone with no seat is only watching once there is none free for them.
+{-| Someone with no seat is only watching once there is no CPU's for them to take.
 -}
 isSeated : Config msg -> Bool
 isSeated config =
-    List.any (\seat -> seat == FreeSeat || isOwn config seat) config.seats
+    List.any (\seat -> seat == CpuSeat || isOwn config seat) config.seats
 
 
 isOwn : Config msg -> Seat -> Bool
@@ -85,8 +85,8 @@ teamName number =
 occupantName : Config msg -> Seat -> String
 occupantName config seat =
     case seat of
-        FreeSeat ->
-            "Free"
+        CpuSeat ->
+            "CPU"
 
         PersonSeat connId ->
             if isOwn config seat then

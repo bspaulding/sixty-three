@@ -14,4 +14,6 @@ The backend is written in Haskell, using Stack for dependency management. You'll
 
 The frontend is written in [Elm](elm-lang.org). You will need [nodejs](nodejs.org) installed and should `npm ci && npm start` (Vite dev server on port 3001; it connects to the backend on port 3000) in the `frontend` directory.
 
+Seats that no person holds are played by the computer, which waits a second before each move. Set `CPU_DELAY_MS` to change that.
+
 There are also some acceptance tests written using JavaScript in the `browser-automation` directory. `npm ci && node index.js` in there to run those.
