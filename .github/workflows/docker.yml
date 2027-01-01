@@ -1,6 +1,8 @@
 name: Docker
 
-# The single entry point for CI: runs both test suites, then builds the image.
+# The single entry point for CI.
+# Pull requests run only the test suites their changes affect, and never build
+# the image. Pushes to main and v* tags run both suites, then build the image.
 # The image is only published for v* tags, and only after both suites pass.
 on:
   push:
@@ -15,15 +17,47 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.detect.outputs.backend }}
+      frontend: ${{ steps.detect.outputs.frontend }}
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        # A pull request checks out a merge commit: this also fetches its
+        # parents, and the first parent is the base branch.
+        fetch-depth: 2
+    - name: Detect changed areas
+      id: detect
+      shell: bash
+      run: |
+        # Only pull requests are filtered. An empty list runs both suites.
+        files=""
+        if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && git rev-parse --quiet --verify HEAD^2 > /dev/null; then
+          # --no-renames lists both the old and the new path of a moved file.
+          files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+        fi
+        .github/scripts/changed-areas.sh <<< "$files" | tee -a "$GITHUB_OUTPUT"
+
+  # `!cancelled()` and `!= 'false'`: if `changes` fails, the tests still run.
   haskell:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
     uses: ./.github/workflows/haskell.yml
 
   elm:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
     uses: ./.github/workflows/elm.yml
 
   docker-image:
-    # No `if:` here on purpose: a failed or skipped test job skips this one.
+    # No status function such as `always()` on purpose: a failed or skipped
+    # job among those needed, or `changes` before them, skips this one.
     needs: [haskell, elm]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # A job's permissions replace the workflow's, so contents is listed again.
     permissions:
