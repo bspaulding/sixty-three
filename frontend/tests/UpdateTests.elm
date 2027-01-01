@@ -179,13 +179,6 @@ selecting =
                 apply [ CardSelected ace, CardSelected ten, CardSelected ace ] discarding
                     |> .selectedCards
                     |> Expect.equal (selected [ ten ])
-        , test "plays a clicked card once everyone has discarded" <|
-            \_ ->
-                step (CardSelected ace) tricking
-                    |> Expect.all
-                        [ Tuple.second >> Expect.equal [ Request (GameActionRequest (Play ace)) ]
-                        , Tuple.first >> .selectedCards >> Expect.equal Set.empty
-                        ]
         , test "discards the selected cards in hand order and clears the selection" <|
             \_ ->
                 apply [ CardSelected Joker, CardSelected ace ] discarding

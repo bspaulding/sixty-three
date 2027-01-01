@@ -231,8 +231,8 @@ hand =
                         , Query.find [ byId "joker" ]
                             >> Query.has [ Selector.class "joker", attribute "src" "/cards/black_joker.svg" ]
                         ]
-        , test "reports which card was clicked" <|
-            \_ -> click "facecard-spades-ten" (CardSelected (FaceCard Spades Ten)) (playing gameState)
+        , test "reports which card was tapped" <|
+            \_ -> click "facecard-spades-ten" (CardSelected (FaceCard Spades Ten)) (playing { shedding | hands = gameState.hands })
         ]
 
 
@@ -262,7 +262,7 @@ playPhase =
         [ test "tells the player in control to play" <|
             \_ ->
                 Expect.all
-                    [ shows "click a card to play it"
+                    [ shows "tap a card, then confirm to play it"
                     , count 0 [ byId "discard-cards" ]
                     ]
                     (playing tricking)
@@ -270,7 +270,7 @@ playPhase =
             \_ ->
                 Expect.all
                     [ shows "waiting for Edsger to play a card."
-                    , hidesText "click a card to play it"
+                    , hidesText "tap a card, then confirm to play it"
                     ]
                     (playing { tricking | playerInControl = PlayerThree })
         , test "keeps the last trick on the table until the next is led" <|
