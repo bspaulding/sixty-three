@@ -7,6 +7,7 @@ import Face exposing (Face(..))
 import GameAction exposing (GameAction(..))
 import GamePlayer exposing (GamePlayer(..))
 import GameState
+import Hand
 import Html exposing (..)
 import Html.Attributes exposing (..)
 import Html.Events exposing (..)
@@ -62,6 +63,7 @@ type alias Model =
     , lastErrorMsg : Maybe String
     , tempBid : Maybe Int -- what the bid box holds, if it is a number
     , selectedCards : Set String -- CardId really just Card.toString
+    , hand : Hand.State
     , decodingErrors : List D.Error
     , debugMode : Bool
     , modals : Dict.Dict String Bool
@@ -86,6 +88,7 @@ defaultInitState =
     , lastErrorMsg = Nothing
     , tempBid = Nothing
     , selectedCards = Set.empty
+    , hand = Hand.init
     , decodingErrors = []
     , debugMode = False
     , modals = Dict.empty
@@ -112,6 +115,7 @@ midGameInitState =
     , tempName = ""
     , tempBid = Nothing
     , selectedCards = Set.empty
+    , hand = Hand.init
     , decodingErrors = []
     , lastErrorMsg = Nothing
     , gameState =
@@ -172,6 +176,9 @@ type Msg
     | SubmitBid
     | TakeGameAction GameAction
     | CardSelected Card
+    | PlayConfirmed Card
+    | CardDismissed
+    | HandPageShown Int
     | DiscardSelected
     | PassSelected
     | ToggleModal Modal
@@ -214,6 +221,12 @@ perform outgoing =
 
 step : Msg -> Model -> ( Model, List Outgoing )
 step msg model =
+    handle msg model
+        |> Tuple.mapFirst pruneHand
+
+
+handle : Msg -> Model -> ( Model, List Outgoing )
+handle msg model =
     case msg of
         NoOp ->
             ( model, [] )
@@ -284,25 +297,21 @@ step msg model =
             ( { model | tempBid = Nothing }, [ sendAction gameAction ] )
 
         CardSelected card ->
-            if weAreTricking model then
-                ( model, [ sendAction (Play card) ] )
+            ( tapCard card model, [] )
+
+        PlayConfirmed card ->
+            -- Only the popped card can be played, and only on our turn.
+            if handMode model == Hand.Playing && Hand.popped model.hand == Just card then
+                ( { model | hand = Hand.putBack model.hand }, [ sendAction (Play card) ] )
 
             else
-                ( { model
-                    | selectedCards =
-                        let
-                            cardKey =
-                                Card.toString card
-                        in
-                        if Set.member cardKey model.selectedCards then
-                            Set.remove cardKey model.selectedCards
+                ( model, [] )
 
-                        else
-                            Set.insert cardKey model.selectedCards
-                  }
-                , []
-                  -- cardAction model.gameState card
-                )
+        CardDismissed ->
+            ( { model | hand = Hand.putBack model.hand }, [] )
+
+        HandPageShown page ->
+            ( { model | hand = Hand.showPage page model.hand }, [] )
 
         DiscardSelected ->
             ( { model | selectedCards = Set.empty }
@@ -365,23 +374,84 @@ weAreTricking model =
             GameState.trumpSelected state && GameState.biddingOver state && GameState.allPlayersDiscarded state
 
 
+mySeat : Model -> Maybe GamePlayer
+mySeat model =
+    Maybe.map2 Tuple.pair model.connId model.gameState
+        |> Maybe.andThen (\( connId, game ) -> Dict.get connId game.playersByConnId)
+
+
+myHand : Model -> List Card
+myHand model =
+    Maybe.map2 Tuple.pair (mySeat model) model.gameState
+        |> Maybe.andThen (\( seat, game ) -> Dict.get (GamePlayer.toString seat) game.hands)
+        |> Maybe.withDefault []
+
+
+{-| Whether a card may be played from this screen right now.
+-}
+isMyPlay : Model -> Bool
+isMyPlay model =
+    case model.gameState of
+        Nothing ->
+            False
+
+        Just state ->
+            weAreTricking model
+                && (mySeat model == Just state.playerInControl)
+                && (state.summary.winner == Nothing)
+                && (state.summary.finishedRound == Nothing)
+                && List.isEmpty model.departed
+
+
+handMode : Model -> Hand.Mode
+handMode model =
+    let
+        isShedding state =
+            GameState.trumpSelected state && GameState.biddingOver state && not (GameState.allPlayersDiscarded state)
+    in
+    if isMyPlay model then
+        Hand.Playing
+
+    else if Maybe.withDefault False (Maybe.map isShedding model.gameState) then
+        Hand.Shedding
+
+    else
+        Hand.Watching
+
+
+tapCard : Card -> Model -> Model
+tapCard card model =
+    case handMode model of
+        Hand.Playing ->
+            { model | hand = Hand.tap card model.hand }
+
+        Hand.Shedding ->
+            { model | selectedCards = toggle (Card.toString card) model.selectedCards }
+
+        Hand.Watching ->
+            model
+
+
+toggle : comparable -> Set comparable -> Set comparable
+toggle item items =
+    if Set.member item items then
+        Set.remove item items
+
+    else
+        Set.insert item items
+
+
+{-| Keeps the hand's view in step with the game, so that a popped card does not
+outlive the turn it was popped in.
+-}
+pruneHand : Model -> Model
+pruneHand model =
+    { model | hand = Hand.prune (handMode model) (myHand model) model.hand }
+
+
 getSelectedCards : Model -> List Card
 getSelectedCards model =
-    let
-        hand =
-            case ( model.connId, model.gameState ) of
-                ( Just connId, Just game ) ->
-                    case Dict.get connId game.playersByConnId of
-                        Just gamePlayer ->
-                            Maybe.withDefault [] <| Dict.get (GamePlayer.toString gamePlayer) game.hands
-
-                        Nothing ->
-                            []
-
-                _ ->
-                    []
-    in
-    List.filter (\c -> Set.member (Card.toString c) model.selectedCards) hand
+    List.filter (cardIsSelected model) (myHand model)
 
 
 cardAction : Maybe GameState.GameState -> Card -> Cmd msg
@@ -535,7 +605,16 @@ statusView message =
 
 screenView : Model -> Html Msg
 screenView model =
-    div []
+    div
+        -- Tapping anywhere else puts a popped card back.
+        (class "screen"
+            :: (if Hand.popped model.hand == Nothing then
+                    []
+
+                else
+                    [ onClick CardDismissed ]
+               )
+        )
         [ case model.lastErrorMsg of
             Nothing ->
                 div [] []
@@ -907,7 +986,7 @@ roundView model player state =
                                 in
                                 div []
                                     [ if state.playerInControl == player then
-                                        div [] [ text "click a card to play it" ]
+                                        div [] [ text "tap a card, then confirm to play it" ]
 
                                       else
                                         div [] [ text ("waiting for " ++ playerName model state.playerInControl ++ " to play a card.") ]
@@ -929,23 +1008,18 @@ roundView model player state =
 
           else
             div [] [ text <| "Waiting for a bid from " ++ playerName model state.playerInControl ]
-        , case Dict.get (GamePlayer.toString player) state.hands of
-            Nothing ->
-                div [] []
-
-            Just hand ->
-                div []
-                    [ if GameState.trumpSelected state && GameState.biddingOver state && not (GameState.allPlayersDiscarded state) then
-                        div [style "margin" "20px 0px 40px"]
-                            [ button [ id "discard-cards", onClick DiscardSelected ] [ text "Discard" ]
-                            , button [ id "pass-cards", onClick PassSelected ] [ text "Pass" ]
-                            ]
-
-                      else
-                        text ""
-                    , playerHandView (playerName model player) hand (cardIsSelected model)
-                    ]
+        , Hand.view handHandlers (handMode model) (cardIsSelected model) model.hand (myHand model)
         ]
+
+
+handHandlers : Hand.Handlers Msg
+handHandlers =
+    { tapped = CardSelected
+    , shownPage = HandPageShown
+    , played = PlayConfirmed
+    , discard = DiscardSelected
+    , pass = PassSelected
+    }
 
 
 cardIsSelected : Model -> Card -> Bool
@@ -1065,64 +1139,20 @@ bidFormView tempBid =
         ]
 
 
-playerHandView : String -> List Card -> (Card -> Bool) -> Html Msg
-playerHandView p cards isSelected =
-    div [ class "player-hand-view" ] (List.map (cardView isSelected) cards)
-
-
 cardBackView =
     div [ class "card" ] [ text Card.unicardBack ]
 
 
-{-| A card in the hand, which can be clicked.
--}
-cardView : (Card -> Bool) -> Card -> Html Msg
-cardView isSelected card =
-    cardElement
-        [ class
-            (if isSelected card then
-                "selected"
-
-             else
-                "not-selected"
-            )
-        , onClick (CardSelected card)
-        ]
-        card
-
-
 cardElement : List (Attribute msg) -> Card -> Html msg
 cardElement attributes card =
-    let
-        suitClass =
-            case card of
-                Joker ->
-                    "joker"
-
-                FaceCard suit _ ->
-                    String.toLower <| Suit.toString suit
-
-        svgName =
-            case card of
-                Joker ->
-                    "black_joker"
-
-                FaceCard suit face ->
-                    Face.toString face ++ "_of_" ++ Suit.toString suit |> String.toLower
-
-        cardId =
-            Card.toString card
-                |> String.toLower
-                |> String.replace " " "-"
-    in
     div
-        ([ id cardId
+        ([ id (Card.domId card)
          , class "card"
-         , class suitClass
+         , class (Card.suitClass card)
          ]
             ++ attributes
         )
-        [ img [ src ("/cards/" ++ svgName ++ ".svg") ] [] ]
+        [ img [ src (Card.imagePath card) ] [] ]
 
 
 roomView : WSMessage.RoomId -> Model -> Html Msg

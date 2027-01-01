@@ -78,6 +78,46 @@ faceCardDecoder =
     D.field "contents" faceCardContents
 
 
+{-| The id of the card's element in the document.
+-}
+domId : Card -> String
+domId =
+    toString >> String.toLower >> String.replace " " "-"
+
+
+name : Card -> String
+name card =
+    case card of
+        Joker ->
+            "Joker"
+
+        FaceCard suit face ->
+            Face.toString face ++ " of " ++ Suit.toString suit
+
+
+suitClass : Card -> String
+suitClass card =
+    case card of
+        Joker ->
+            "joker"
+
+        FaceCard suit _ ->
+            String.toLower (Suit.toString suit)
+
+
+imagePath : Card -> String
+imagePath card =
+    "/cards/"
+        ++ (case card of
+                Joker ->
+                    "black_joker"
+
+                FaceCard _ _ ->
+                    String.toLower (String.replace " " "_" (name card))
+           )
+        ++ ".svg"
+
+
 unicardBack : String
 unicardBack =
     String.fromChar <| Char.fromCode 0x0001F0A0
