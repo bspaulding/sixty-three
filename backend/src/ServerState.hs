@@ -261,6 +261,15 @@ updatePlayerName connId name s = s {names = Map.insert connId name (names s)}
 playerName :: ConnId -> ServerState a -> String
 playerName connId s = Map.findWithDefault "Unknown" connId (names s)
 
+-- | A game is started by someone in the room, and only once: starting again
+-- would deal over a game in progress and wipe its scores. A failed start
+-- stores no state, so it can be tried again.
+canInitRoom :: RoomId -> ConnId -> ServerState a -> Either String ()
+canInitRoom roomId connId s
+  | getRoomId connId s /= Just roomId = Left "You are not in that room."
+  | Maybe.isJust (getStateInRoom roomId s) = Left "This room already has a game."
+  | otherwise = Right ()
+
 serverStateReducer :: Game a action view -> StdGen -> ServerState a -> ConnId -> SocketRequest action -> Either String (ServerState a, [(ConnId, SocketResponse.SocketResponse view)])
 serverStateReducer game g s connId r =
   case r of
@@ -290,11 +299,10 @@ serverStateReducer game g s connId r =
     InitRoom roomId_ ->
       let roomId = map toLower roomId_
           present = filter (`Set.notMember` away s) (getRoomConnIds roomId s)
-      in case gameInitializer game g present of
-          Left e -> Left e
-          Right roomState ->
+          start roomState =
             let nextServerState = setStateInRoom roomId roomState s
-             in Right (nextServerState, broadcastState (gameView game) roomState roomId nextServerState)
+             in (nextServerState, broadcastState (gameView game) roomState roomId nextServerState)
+       in canInitRoom roomId connId s >> (start <$> gameInitializer game g present)
     GameAction a ->
       case getRoomId connId s of
         Nothing -> Left "You are not in a room!"

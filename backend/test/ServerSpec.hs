@@ -222,9 +222,19 @@ spec = describe "app" $ do
           _ <- resume token "tab-2" False "Resumed" newer
           _ <- receiveType "SessionTakenOver" creator
           closeCleanly creator
-          _ <- dealHands room newer
+          -- The tab speaks for the creator, who is still in the room.
+          send newer (SetPlayerName "Ada")
+          _ <- receiveType "PlayerNameChanged" newer
           withClient port $ \older ->
             void (resume token "tab-1" True "SessionTakenOver" older)
+
+  it "refuses to restart a game" $
+    withServer $ \port ->
+      withGame port $ \room _ creator _ -> do
+        send creator (InitRoom room)
+        receiveType "ErrorResponse" creator
+          >>= requireField "payload"
+          >>= (`shouldBe` ("This room already has a game." :: String))
 
   it "rejects an unknown token" $
     withServer $ \port ->
@@ -237,9 +247,12 @@ spec = describe "app" $ do
         withClient port $ \b ->
           withClient port $ \c ->
             withClient port $ \d -> do
-              room <- createRoom creator
-              mapM_ (joinRoom room) [b, c, d]
-              deals <- replicateM 2 (dealHands room creator)
+              -- A room holds one game, so each deal needs a new room.
+              let dealInNewRoom = do
+                    room <- createRoom creator
+                    mapM_ (joinRoom room) [b, c, d]
+                    dealHands room creator
+              deals <- replicateM 2 dealInNewRoom
               case deals of
                 [firstDeal, secondDeal] -> secondDeal `shouldNotBe` firstDeal
                 _ -> expectationFailure "expected two deals"
