@@ -10,6 +10,10 @@ on:
   pull_request:
     branches: [ main ]
 
+# Read-only by default, including for the called test workflows.
+permissions:
+  contents: read
+
 jobs:
   haskell:
     uses: ./.github/workflows/haskell.yml
@@ -21,9 +25,15 @@ jobs:
     # No `if:` here on purpose: a failed or skipped test job skips this one.
     needs: [haskell, elm]
     runs-on: ubuntu-latest
+    # A job's permissions replace the workflow's, so contents is listed again.
+    permissions:
+      contents: read
+      packages: write
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     - name: Build image
       run: docker build --tag sixty-three:ci .
     - name: Smoke test image
@@ -34,9 +44,9 @@ jobs:
     - name: Publish image
       if: github.event_name == 'push'
       env:
-        DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+        GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        IMAGE: ghcr.io/bspaulding/sixty-three
       run: |
-        echo "$DOCKER_PASSWORD" | docker login --username "$DOCKER_USERNAME" --password-stdin
-        docker tag sixty-three:ci "bspaulding/sixty-three:$GITHUB_REF_NAME"
-        docker push "bspaulding/sixty-three:$GITHUB_REF_NAME"
+        echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        docker tag sixty-three:ci "$IMAGE:$GITHUB_REF_NAME"
+        docker push "$IMAGE:$GITHUB_REF_NAME"
