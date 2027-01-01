@@ -130,8 +130,8 @@ bidding =
         , test "submits the number typed" <|
             \_ ->
                 playing gameState
-                    |> (\model -> { model | tempBid = 30 })
-                    |> click "submit-bid" (TakeGameAction (Bid 30))
+                    |> (\model -> { model | tempBid = Just 30 })
+                    |> click "submit-bid" SubmitBid
         , test "tells the others whose bid they are waiting for" <|
             \_ ->
                 Expect.all
@@ -307,8 +307,8 @@ cardValues =
         open =
             playing tricking |> (\model -> { model | modals = Dict.singleton "CardRanksModal" True })
 
-        -- Highest first, as the rules rank the trumps. The table as it stands has
-        -- no row for the off five, which is also a trump worth five points.
+        -- Highest first, as the rules rank the trumps. The off five, the other
+        -- five of trump's colour, ranks below the two and above the joker.
         ranked =
             [ ( "Ace", "1" )
             , ( "King", "25" )
@@ -323,6 +323,7 @@ cardValues =
             , ( "Four", "0" )
             , ( "Three", "0" )
             , ( "Two", "1" )
+            , ( "Off Five", "5" )
             , ( "Joker", "15" )
             ]
 

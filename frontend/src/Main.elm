@@ -59,7 +59,7 @@ type alias Model =
     , tempName : String
     , gameState : Maybe GameState.GameState
     , lastErrorMsg : Maybe String
-    , tempBid : Int
+    , tempBid : Maybe Int -- what the bid box holds, if it is a number
     , selectedCards : Set String -- CardId really just Card.toString
     , decodingErrors : List D.Error
     , debugMode : Bool
@@ -76,7 +76,7 @@ defaultInitState =
     , tempName = ""
     , gameState = Nothing
     , lastErrorMsg = Nothing
-    , tempBid = 0
+    , tempBid = Nothing
     , selectedCards = Set.empty
     , decodingErrors = []
     , debugMode = False
@@ -99,7 +99,7 @@ midGameInitState =
     , roomId = Just "prtc"
     , tempRoomId = ""
     , tempName = ""
-    , tempBid = 0
+    , tempBid = Nothing
     , selectedCards = Set.empty
     , decodingErrors = []
     , lastErrorMsg = Nothing
@@ -155,6 +155,7 @@ type Msg
     | SubmitName
     | StartGame
     | BidChanged String
+    | SubmitBid
     | TakeGameAction GameAction
     | CardSelected Card
     | DiscardSelected
@@ -239,10 +240,19 @@ step msg model =
                     ( model, [] )
 
         BidChanged bid ->
-            ( { model | tempBid = Maybe.withDefault model.tempBid (String.toInt bid) }, [] )
+            ( { model | tempBid = String.toInt bid }, [] )
+
+        SubmitBid ->
+            case model.tempBid of
+                Just bid ->
+                    ( { model | tempBid = Nothing }, [ sendAction (GameAction.Bid bid) ] )
+
+                Nothing ->
+                    ( model, [] )
 
         TakeGameAction gameAction ->
-            ( model, [ sendAction gameAction ] )
+            -- Whatever is done instead of bidding, a pending bid goes stale.
+            ( { model | tempBid = Nothing }, [ sendAction gameAction ] )
 
         CardSelected card ->
             if weAreTricking model then
@@ -479,8 +489,9 @@ cardRanksView =
         trump =
             Hearts
 
+        -- The off five, the other five of trump's colour, is a trump too.
         cards =
-            [ Joker ]
+            [ Joker, FaceCard (Suit.oppositeTrump trump) Five ]
                 ++ List.map (FaceCard trump) Face.faces
 
         sortedCards =
@@ -489,7 +500,7 @@ cardRanksView =
     div [ class "card-ranks-view" ]
         [ table []
             [ thead [] [ th [] [ text "Card" ], th [] [ text "Points" ] ]
-            , tbody [] (List.map cardRanksViewItem sortedCards)
+            , tbody [] (List.map (cardRanksViewItem trump) sortedCards)
             ]
         ]
 
@@ -509,19 +520,24 @@ modal isVisible onCloseMsg contents =
         div [] []
 
 
-cardRanksViewItem : Card -> Html Msg
-cardRanksViewItem card =
+cardRanksViewItem : Suit -> Card -> Html Msg
+cardRanksViewItem trump card =
     let
         faceStr =
             case card of
-                FaceCard _ face ->
-                    Face.toString face
+                FaceCard suit face ->
+                    -- Only the off five is listed from outside the trump suit.
+                    if suit == trump then
+                        Face.toString face
+
+                    else
+                        "Off " ++ Face.toString face
 
                 Joker ->
                     "Joker"
     in
     tr []
-        [ td [] [ text faceStr ], td [] [ text <| String.fromInt (Card.scoreIfTrump card) ] ]
+        [ td [] [ text faceStr ], td [] [ text <| String.fromInt (Card.score trump card) ] ]
 
 
 setNameView : Model -> Html Msg
@@ -881,12 +897,18 @@ playerName_ playersByConnId gamePlayersByConnId player =
             p.name
 
 
-bidFormView : Int -> Html Msg
+bidFormView : Maybe Int -> Html Msg
 bidFormView tempBid =
     div []
         [ span [] [ text "Enter Bid: " ]
-        , input [ type_ "number", id "enter-bid", onInput BidChanged ] []
-        , button [ id "submit-bid", onClick (TakeGameAction (GameAction.Bid tempBid)) ] [ text "Submit Bid" ]
+        , input
+            [ type_ "number"
+            , id "enter-bid"
+            , value (Maybe.withDefault "" (Maybe.map String.fromInt tempBid))
+            , onInput BidChanged
+            ]
+            []
+        , button [ id "submit-bid", onClick SubmitBid ] [ text "Submit Bid" ]
         , button [ id "pass-bid", onClick (TakeGameAction GameAction.BidPass) ] [ text "Pass" ]
         ]
 
