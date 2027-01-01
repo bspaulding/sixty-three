@@ -28,7 +28,7 @@ type alias FinishedRound =
     { -- What the round was worth to players one and three, then two and four.
       roundScores : ( Int, Int )
 
-    -- Empty when the round ended the game.
+    -- To the next hand, or to playing again if the round ended the game.
     , stillToConfirm : List GamePlayer
     }
 

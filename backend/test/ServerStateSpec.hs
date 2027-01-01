@@ -138,6 +138,18 @@ spec = do
         let state = fst <$> result
         getRoomId connId <$> state `shouldBe` Right (Just "lcbg")
 
+      it "shows a joiner the game the room already has, and nobody else" $ do
+        let playing = TestState "updated" ["creator"]
+        let initialState = setStateInRoom "lcbg" playing (moveClientToRoom "lcbg" "creator" newServerState)
+        let states msgs = [(to, view) | (to, SocketResponse.State view) <- msgs]
+        states . snd <$> reducer initialState connId request
+          `shouldBe` Right [(connId, TestView connId playing)]
+
+      it "sends a joiner no state before the game has started" $ do
+        let initialState = moveClientToRoom "lcbg" "creator" newServerState
+        let states msgs = [view | (_, SocketResponse.State view) <- msgs]
+        states . snd <$> reducer initialState connId request `shouldBe` Right []
+
       it "returns error if room does not exist" $ do
         let result = reducer newServerState connId request
         result `shouldBe` Left "No room with id 'lcbg' exists."

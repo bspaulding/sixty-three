@@ -49,11 +49,11 @@ finished stillToConfirm =
     }
 
 
-won : GameState
-won =
+won : List GamePlayer -> GameState
+won stillToConfirm =
     let
         state =
-            finished []
+            finished stillToConfirm
 
         summary =
             state.summary
@@ -82,6 +82,21 @@ render =
 confirmButton : List Selector.Selector
 confirmButton =
     [ Selector.id "confirm-round" ]
+
+
+playAgainButton : List Selector.Selector
+playAgainButton =
+    [ Selector.id "play-again" ]
+
+
+{-| What a connection that joined after the game started sees.
+-}
+unseated : Query.Single Msg
+unseated =
+    modelFor (finished [ PlayerOne ])
+        |> (\model -> { model | connId = Just "five" })
+        |> Main.view
+        |> Query.fromHtml
 
 
 showsLastTrick : GameState -> Test
@@ -114,7 +129,7 @@ all : Test
 all =
     describe "between rounds"
         [ describe "while waiting" [ showsLastTrick (finished [ PlayerOne, PlayerThree ]) ]
-        , describe "when the game is over" [ showsLastTrick won ]
+        , describe "when the game is over" [ showsLastTrick (won [ PlayerOne ]) ]
         , test "names who is still to confirm" <|
             \_ ->
                 render (finished [ PlayerOne, PlayerThree ])
@@ -129,10 +144,30 @@ all =
             \_ ->
                 render (finished [ PlayerThree ])
                     |> Query.hasNot confirmButton
-        , test "asks for no confirmation once the game is over" <|
+        , test "offers to play again once the game is over" <|
             \_ ->
-                render won
+                render (won [ PlayerOne ])
+                    |> Query.find playAgainButton
+                    |> Event.simulate Event.click
+                    |> Event.expect (TakeGameAction Confirm)
+        , test "does not offer another hand once the game is over" <|
+            \_ ->
+                render (won [ PlayerOne ])
                     |> Query.hasNot confirmButton
+        , test "offers nothing more to a player who has agreed to play again" <|
+            \_ ->
+                render (won [ PlayerThree ])
+                    |> Query.hasNot playAgainButton
+        , test "names who is still to agree to play again" <|
+            \_ ->
+                render (won [ PlayerTwo, PlayerFour ])
+                    |> Query.has [ Selector.text "Still to confirm: two, four" ]
+        , test "does not offer a connection without a seat to start a game" <|
+            \_ -> unseated |> Query.hasNot [ Selector.id "start-game" ]
+        , test "tells a connection without a seat that there is none" <|
+            \_ ->
+                unseated
+                    |> Query.has [ Selector.text "This game has already started, so there is no seat for you." ]
         , test "does not react to a click on a card of the last trick" <|
             \_ ->
                 render (finished [ PlayerOne ])

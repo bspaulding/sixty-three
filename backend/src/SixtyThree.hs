@@ -166,15 +166,23 @@ startNextRound state =
   where
     nextDealer = enumNext (dealer state)
 
--- The only move between rounds. The last player to confirm brings the next hand.
+-- A new game in the same seats: nothing carries over but who sits where, and the
+-- deal, which keeps passing to the left.
+startNextGame :: GameState -> GameState
+startNextGame state = startNextRound state {previousRounds = []}
+
+-- The only move between rounds, and between games. The last player to confirm
+-- brings the next hand, of a new game if this one has been won.
 reduceRoundOver :: Confirmations -> GameState -> (Player, GameAction) -> Either String GameState
 reduceRoundOver confirmations state (player, Confirm) =
   Right $
     maybe
-      (startNextRound state)
+      (next state)
       (\waiting -> state {roundOver = Just waiting})
       (confirm player confirmations)
-reduceRoundOver _ _ _ = Left "Waiting for everyone to confirm the end of the round."
+  where
+    next = if getGameOver state then startNextGame else startNextRound
+reduceRoundOver _ _ _ = Left "Waiting for everyone to confirm."
 
 initializer :: StdGen -> [String] -> Either String GameState
 initializer gen connIds
@@ -215,8 +223,8 @@ dealRound state =
 
 reducerSafe :: GameState -> (Player, GameAction) -> Either String GameState
 reducerSafe state (player, action)
-  | getGameOver state = Right state
   | Just confirmations <- roundOver state = reduceRoundOver confirmations state (player, action)
+  | getGameOver state = Right state
   -- A late or repeated confirmation, after the next hand is out.
   | action == Confirm = Right state
   | dealer state == player && action == Deal =

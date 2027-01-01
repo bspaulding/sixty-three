@@ -284,7 +284,13 @@ serverStateReducer game g s connId r =
             then
               let nextState = moveClientToRoom roomId connId s
                   msg = SocketResponse.PlayerJoinedRoom connId (playerName connId nextState)
-                  msgs = broadcast msg roomId nextState ++ [(connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId nextState))]
+                  joined = (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId nextState))
+                  -- A game already under way, so the joiner is not offered to start one.
+                  current =
+                    [ (connId, SocketResponse.State (gameView game connId roomState))
+                      | Just roomState <- [getStateInRoom roomId nextState]
+                    ]
+                  msgs = broadcast msg roomId nextState ++ joined : current
                in Right (nextState, msgs)
             else Left $ "No room with id '" ++ roomId ++ "' exists."
     SetPlayerName name ->

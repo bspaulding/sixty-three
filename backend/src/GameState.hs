@@ -29,7 +29,8 @@ data GameState = GameState
     trump :: Maybe Suit,
     previousRounds :: [Round],
     -- | Present from the last card of a round until the next hand is dealt, and
-    -- holds who has confirmed they are done looking at it. The round stays as it
+    -- holds who has confirmed they are done looking at it, which after the last
+    -- round of a game also means they want to play again. The round stays as it
     -- ended meanwhile. It is already in `previousRounds`.
     roundOver :: Maybe Confirmations,
     playersByConnId :: Map.Map String Player,
@@ -61,7 +62,8 @@ data TrickSummary = TrickSummary
 data FinishedRound = FinishedRound
   { -- | What the round was worth to players one and three, then two and four.
     finishedRoundScores :: (Integer, Integer),
-    -- | Empty when the round ended the game, as no hand follows it.
+    -- | Who has yet to agree to the next hand, or to play again if the round
+    -- ended the game.
     finishedStillToConfirm :: [Player]
   }
   deriving (Eq, Generic, Show)
@@ -96,9 +98,7 @@ getFinishedRound state =
   describe <$> roundOver state <*> getLastRound state
   where
     describe confirmations scored =
-      FinishedRound
-        (calcRoundScore scored)
-        (if getGameOver state then [] else unconfirmed confirmations)
+      FinishedRound (calcRoundScore scored) (unconfirmed confirmations)
 
 -- A finished trick is still on show while no card has been played to the next.
 -- Its winner was given the lead, so is read from there: stored tricks do not
