@@ -15,6 +15,7 @@ import Json.Decode as D
 import Lobby
 import Maybe
 import Modal exposing (Modal(..))
+import Presence
 import Session exposing (Session, Status(..))
 import Set exposing (Set)
 import String
@@ -75,6 +76,9 @@ type alias Model =
     -- Who sits where in this room, and the seat tapped first of two to swap.
     , seats : List WSMessage.Seat
     , selectedSeat : Maybe Int
+
+    -- Who in this room has lost their connection.
+    , disconnected : List WSMessage.ConnId
     }
 
 
@@ -96,6 +100,7 @@ defaultInitState =
     , departed = []
     , seats = []
     , selectedSeat = Nothing
+    , disconnected = []
     }
 
 
@@ -147,6 +152,7 @@ midGameInitState =
     , departed = []
     , seats = []
     , selectedSeat = Nothing
+    , disconnected = []
     }
 
 
@@ -484,7 +490,7 @@ handleWsMessage model wsMsg =
             ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, [] )
 
         WSMessage.JoinedRoomResponse roomId playerNamesById departed ->
-            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, departed = departed, lastErrorMsg = Nothing }, [] )
+            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, departed = departed, disconnected = [], lastErrorMsg = Nothing }, [] )
 
         WSMessage.CreateRoomResponse roomId ->
             ( { model | roomId = Just roomId, departed = [], lastErrorMsg = Nothing }, [] )
@@ -515,6 +521,9 @@ handleWsMessage model wsMsg =
         WSMessage.SeatsChanged seats ->
             -- A seat already tapped may hold someone else now.
             ( { model | seats = seats, selectedSeat = Nothing }, [] )
+
+        WSMessage.ConnectionsChanged disconnected ->
+            ( { model | disconnected = disconnected }, [] )
 
         WSMessage.SessionTakenOver ->
             withSession model (Session.takenOver model.session)
@@ -548,6 +557,9 @@ restore snapshot model =
         , departed = snapshot.departed
         , seats = snapshot.seats
         , selectedSeat = Nothing
+
+        -- The server follows with who is disconnected, if anyone is.
+        , disconnected = []
         , selectedCards = Set.empty
         , lastErrorMsg = Nothing
         , session = Session.resumed model.session
@@ -1160,8 +1172,33 @@ roomView roomId model =
         [ div [] [ roomDescription roomId model ]
         , leaveView model
         , departedView model
+        , rosterView model
         , seatView model
         ]
+
+
+{-| Whether the others playing the game under way are connected. The lobby
+shows this on its seats instead.
+-}
+rosterView : Model -> Html msg
+rosterView model =
+    let
+        others =
+            Maybe.map peoplePlaying model.gameState
+                |> Maybe.withDefault []
+                |> List.filter (\connId -> Just connId /= model.connId)
+    in
+    Presence.roster
+        { players =
+            List.map (\connId -> ( connId, nameOf model connId )) others
+                |> List.sortBy Tuple.second
+        , disconnected = model.disconnected
+        }
+
+
+nameOf : Model -> WSMessage.ConnId -> String
+nameOf model connId =
+    Dict.get connId model.playersById |> Maybe.map .name |> Maybe.withDefault "Unknown"
 
 
 {-| What the player can see and do in a room whose game, if any, is going on.
@@ -1187,7 +1224,8 @@ lobbyView model =
         { seats = model.seats
         , selected = model.selectedSeat
         , connId = model.connId
-        , nameOf = \connId -> Dict.get connId model.playersById |> Maybe.map .name |> Maybe.withDefault "Unknown"
+        , nameOf = nameOf model
+        , disconnected = model.disconnected
         , onSeat = SeatClicked
         , onStart = StartGame
         }

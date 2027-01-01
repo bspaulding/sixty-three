@@ -40,13 +40,43 @@ newApp :: IO Application
 newApp = newAppWith (afterDelay (CpuDelay 0))
 
 newAppWith :: CpuSchedule -> IO Application
-newAppWith schedule = snd <$> newServer schedule
+newAppWith schedule = snd <$> newServer schedule noNotices
 
-newServer :: CpuSchedule -> IO (MVar (ServerStateWS WS.Connection GameState), Application)
-newServer schedule = do
+-- | Never gets round to saying that anyone has gone.
+noNotices :: NoticeSchedule
+noNotices = NoticeSchedule (const (pure ()))
+
+newServer :: CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS WS.Connection GameState), Application)
+newServer cpu notices = do
   setStdGen (mkStdGen 1)
   stateM <- newMVar newServerStateWS
-  pure (stateM, app schedule stateM sixtyThree)
+  pure (stateM, app cpu notices stateM sixtyThree)
+
+-- | A server whose notices of dropped connections wait for the test to send
+-- them.
+withHeldNotices :: (Port -> IO (IO ()) -> IO a) -> IO a
+withHeldNotices action = do
+  notices <- newChan
+  (_, server) <- newServer (afterDelay (CpuDelay 0)) (NoticeSchedule (writeChan notices))
+  let next = timeout 5000000 (readChan notices) >>= maybe (fail "no drop was noticed") pure
+  testWithApplication (pure server) $ \port -> action port next
+
+-- | Ada and Grace, with identities, in a room. The action gets the room, what
+-- Grace needs to come back, and both connections.
+withPair :: Port -> (String -> (String, Token) -> WS.Connection -> WS.Connection -> IO a) -> IO a
+withPair port action =
+  withClient port $ \ada ->
+    withClient port $ \grace -> do
+      (graceId, token) <- greeting grace
+      room <- createRoom ada
+      joinRoom room grace
+      _ <- receiveType "PlayerJoinedRoom" ada
+      _ <- receiveType "SeatsChanged" ada
+      _ <- receiveType "SeatsChanged" grace
+      action room (graceId, Token token) ada grace
+
+disconnectedIn :: WS.Connection -> IO [String]
+disconnectedIn conn = receiveType "ConnectionsChanged" conn >>= requireField "disconnected"
 
 -- | A server whose CPU turns wait for the test to take them, so that no test
 -- depends on how long anything takes.
@@ -63,7 +93,9 @@ withHeldTurns action = do
   turns <- newChan
   asked <- newIORef 0
   (stateM, server) <-
-    newServer . CpuSchedule $ \turn -> atomicModifyIORef' asked (\n -> (n + 1, ())) >> writeChan turns turn
+    newServer
+      (CpuSchedule $ \turn -> atomicModifyIORef' asked (\n -> (n + 1, ())) >> writeChan turns turn)
+      noNotices
   testWithApplication (pure server) $ \port -> action (Held port stateM turns asked)
 
 nextTurn :: Held -> IO (IO ())
@@ -304,6 +336,58 @@ spec = describe "app" $ do
           _ <- receiveType "PlayerNameChanged" newer
           withClient port $ \older ->
             void (resume token "tab-1" True "SessionTakenOver" older)
+
+  describe "a dropped connection" $ do
+    it "is told to the others only once the pause is over" $
+      withHeldNotices $ \port nextNotice ->
+        withPair port $ \_ (graceId, _) ada grace -> do
+          closeCleanly grace
+          notice <- nextNotice
+          nothingBefore ada
+          notice
+          disconnectedIn ada `shouldReturn` [graceId]
+
+    it "is taken back when they return" $
+      withHeldNotices $ \port nextNotice ->
+        withPair port $ \_ (graceId, token) ada grace -> do
+          closeCleanly grace
+          nextNotice >>= id
+          disconnectedIn ada `shouldReturn` [graceId]
+          withClient port $ \again -> do
+            _ <- resume token "tab-2" False "Resumed" again
+            disconnectedIn again `shouldReturn` []
+            disconnectedIn ada `shouldReturn` []
+
+    it "is forgotten if they return within the pause" $
+      withHeldNotices $ \port nextNotice ->
+        withPair port $ \_ (_, token) ada grace -> do
+          closeCleanly grace
+          notice <- nextNotice
+          withClient port $ \again -> do
+            _ <- resume token "tab-2" False "Resumed" again
+            notice
+            nothingBefore ada
+
+    it "waits out the pause" $ do
+      (_, server) <- newServer (afterDelay (CpuDelay 0)) (noticeAfter (NoticeDelay 400000))
+      testWithApplication (pure server) $ \port ->
+        withPair port $ \_ (graceId, _) ada grace -> do
+          -- Timed from before the drop, so a slow machine can only make it
+          -- longer.
+          (waited, gone) <- timed (closeCleanly grace >> disconnectedIn ada)
+          gone `shouldBe` [graceId]
+          waited `shouldSatisfy` (>= 400000)
+
+    it "does not hold up other requests while the pause lasts" $ do
+      waiting <- newEmptyMVar
+      let NoticeSchedule later = noticeAfter (NoticeDelay 60000000)
+      (_, server) <-
+        newServer (afterDelay (CpuDelay 0)) . NoticeSchedule $ \notice -> later notice >> putMVar waiting ()
+      testWithApplication (pure server) $ \port ->
+        withPair port $ \_ _ ada grace -> do
+          closeCleanly grace
+          timeout 5000000 (takeMVar waiting) `shouldReturn` Just ()
+          nothingBefore ada
 
   describe "CPU seats" $ do
     it "play without being asked, sending the person only their own hand" $

@@ -33,6 +33,8 @@ type WSMessage
     | PlayerLeftRoom ConnId (List Departure)
     | LeftRoom
     | SeatsChanged (List Seat)
+      -- Who in the room is to be shown as disconnected.
+    | ConnectionsChanged (List ConnId)
 
 
 {-| Who is in one place at the table.
@@ -193,6 +195,9 @@ wsMessageDecoder type_ =
 
         "SeatsChanged" ->
             D.map SeatsChanged (D.field "seats" seatsDecoder)
+
+        "ConnectionsChanged" ->
+            D.map ConnectionsChanged (D.field "disconnected" (D.list D.string))
 
         _ ->
             D.fail <| "Unknown message type '" ++ type_ ++ "'"

@@ -6,6 +6,7 @@ module Lobby exposing (Config, view)
 import Html exposing (Html, button, div, p, span, text)
 import Html.Attributes exposing (attribute, class, classList, id)
 import Html.Events exposing (onClick)
+import Presence
 import WSMessage exposing (ConnId, Seat(..))
 
 
@@ -16,6 +17,7 @@ type alias Config msg =
     , selected : Maybe Int
     , connId : Maybe ConnId
     , nameOf : ConnId -> String
+    , disconnected : List ConnId
     , onSeat : Int -> msg
     , onStart : msg
     }
@@ -96,6 +98,22 @@ occupantName config seat =
                 config.nameOf connId
 
 
+{-| Only other people have a connection worth showing.
+-}
+presenceView : Config msg -> Seat -> Html msg
+presenceView config seat =
+    case seat of
+        PersonSeat connId ->
+            if isOwn config seat then
+                text ""
+
+            else
+                Presence.badge config.disconnected connId
+
+        CpuSeat ->
+            text ""
+
+
 seatView : Config msg -> Int -> Seat -> Html msg
 seatView config number seat =
     let
@@ -120,6 +138,9 @@ seatView config number seat =
         , onClick (config.onSeat number)
         ]
         [ span [] [ text ("Seat " ++ String.fromInt number) ]
-        , span [ class "seat-occupant" ] [ text (occupantName config seat) ]
+        , span []
+            [ span [ class "seat-occupant" ] [ text (occupantName config seat) ]
+            , presenceView config seat
+            ]
         , span [] [ text (teamName number) ]
         ]

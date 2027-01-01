@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE NoImplicitPrelude #-}
 
-module Run (run, sixtyThree, cpuDelayFrom) where
+module Run (run, sixtyThree, cpuDelayFrom, noticeDelayFrom) where
 
 import CpuPlayer (chooseMove)
 import qualified Data.Map as Map
@@ -34,16 +34,28 @@ cpuMove connId seen =
 
 -- | Reads the setting of the CPU players' delay, in milliseconds.
 cpuDelayFrom :: Maybe String -> Either String CpuDelay
-cpuDelayFrom = maybe (Right (milliseconds 1000)) parse
+cpuDelayFrom = fmap CpuDelay . microsecondsFrom "CPU_DELAY_MS" 1000
+
+-- | Reads the setting of how long a drop lasts before it is shown. A page
+-- reconnects after a second, so by default it is given a little more.
+noticeDelayFrom :: Maybe String -> Either String NoticeDelay
+noticeDelayFrom = fmap NoticeDelay . microsecondsFrom "DISCONNECT_NOTICE_MS" 3000
+
+-- | A setting given in milliseconds, or its default.
+microsecondsFrom :: String -> Int -> Maybe String -> Either String Int
+microsecondsFrom variable fallback = maybe (Right (microseconds fallback)) parse
   where
-    milliseconds = CpuDelay . (* 1000)
+    microseconds = (* 1000)
     parse setting = case readMaybe setting of
-      Just number | number >= 0 -> Right (milliseconds number)
-      _ -> Left ("CPU_DELAY_MS must be a number of milliseconds, not " ++ show setting)
+      Just number | number >= 0 -> Right (microseconds number)
+      _ -> Left (variable ++ " must be a number of milliseconds, not " ++ show setting)
 
 run :: RIO App ()
 run = do
-  delay <- liftIO (lookupEnv "CPU_DELAY_MS") >>= either throwString pure . cpuDelayFrom
+  delay <- setting "CPU_DELAY_MS" cpuDelayFrom
+  notice <- setting "DISCONNECT_NOTICE_MS" noticeDelayFrom
   logInfo "Running on port 3000"
   initialState <- newMVar newServerStateWS
-  liftIO $ runEnv 3000 (app (afterDelay delay) initialState sixtyThree)
+  liftIO $ runEnv 3000 (app (afterDelay delay) (noticeAfter notice) initialState sixtyThree)
+  where
+    setting variable parse = liftIO (lookupEnv variable) >>= either throwString pure . parse
