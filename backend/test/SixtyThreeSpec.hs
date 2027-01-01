@@ -532,6 +532,61 @@ spec = do
     it "ignores a confirmation when no round is waiting" $
       reducerSafe trumpPicked (PlayerOne, Confirm) `shouldBe` Right trumpPicked
 
+  describe "playing again" $ do
+    let trumpPicked = playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+    -- Teams one/three were far enough ahead before this round to have won it.
+    let lead = ((PlayerOne, 25), Map.fromList [(PlayerOne, 400)])
+    let lastRound = playAllTricks (playAllDiscards trumpPicked)
+    let won = lastRound {previousRounds = previousRounds lastRound <> [lead], playersByConnId = seated}
+    let confirmBy = foldl (\state player -> reducer state (player, Confirm))
+    let stillToConfirm = fmap finishedStillToConfirm . summaryFinishedRound . summarize
+    let handsOf state = map (length . (`getHand` state)) players
+
+    it "starts with all four still to confirm" $ do
+      getGameOver won `shouldBe` True
+      stillToConfirm won `shouldBe` Just players
+
+    it "resets nothing before the fourth confirmation" $ do
+      let three = confirmBy won [PlayerThree, PlayerOne, PlayerFour]
+      stillToConfirm three `shouldBe` Just [PlayerTwo]
+      previousRounds three `shouldBe` previousRounds won
+      getTricks three `shouldBe` getTricks won
+      getWinner three `shouldBe` getWinner won
+      handsOf three `shouldBe` [0, 0, 0, 0]
+
+    it "resets the scores and deals a new game once all four have confirmed" $ do
+      let next = confirmBy won players
+      previousRounds next `shouldBe` []
+      getTotalScore next `shouldBe` (0, 0)
+      getWinner next `shouldBe` Nothing
+      handsOf next `shouldBe` [12, 12, 12, 12]
+      length (getKitty next) `shouldBe` 5
+      getTricks next `shouldBe` []
+      getTrump next `shouldBe` Nothing
+      getBid next `shouldBe` Nothing
+      summaryFinishedRound (summarize next) `shouldBe` Nothing
+
+    it "keeps the seats and passes the deal on" $ do
+      let next = confirmBy won players
+      playersByConnId next `shouldBe` seated
+      dealer next `shouldBe` enumNext (dealer won)
+      getCurrentPlayer next `shouldBe` enumNext (dealer next)
+
+    it "does not reset again on a late or repeated confirmation" $ do
+      let next = confirmBy won players
+      mapM_ (\player -> reducerSafe next (player, Confirm) `shouldBe` Right next) players
+
+    it "ignores a second confirmation from the same player" $ do
+      let once = confirmBy won [PlayerTwo]
+      reducerSafe once (PlayerTwo, Confirm) `shouldBe` Right once
+
+    it "rejects every other action while waiting" $ do
+      let waiting = confirmBy won [PlayerOne]
+      let actions = [Deal, BidPass, Bid 30, PickTrump Spades, Play (FaceCard Hearts Ace), GameAction.Discard [], PassCards []]
+      mapM_
+        (\move -> reducerSafe waiting move `shouldSatisfy` either (const True) (const False))
+        [(player, action) | player <- players, action <- actions]
+
   describe "passing cards" $ do
     let trumpPicked = playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
     let pass cards = reducerSafe trumpPicked (PlayerFour, PassCards cards)
@@ -1036,8 +1091,9 @@ data RoundLog = RoundLog
     logScores :: !(Map Player Integer)
   }
 
--- The rounds in the order played, and the state after the last one.
-data GameLog = GameLog ![RoundLog] !GameState
+-- The rounds in the order played, the state after the last one, and the state
+-- once everyone has agreed to play again.
+data GameLog = GameLog ![RoundLog] !GameState !GameState
 
 -- Far more rounds than the player above needs to reach 200.
 maxRounds :: Int
@@ -1052,7 +1108,7 @@ replayGame seed = unGen (randomGame (mkStdGen seed)) (mkQCGen seed) 30
 
 checkGame :: Either String GameLog -> Property
 checkGame (Left failure) = counterexample failure False
-checkGame (Right (GameLog rounds end)) =
+checkGame (Right (GameLog rounds end restarted)) =
   conjoin
     [ counterexample "the points taken in a round do not add up to 63" $
         map (sum . Map.elems . logScores) rounds === map (const 63) rounds,
@@ -1078,7 +1134,18 @@ checkGame (Right (GameLog rounds end)) =
       counterexample "a round was played after the game had been won" $
         not (any (decided . getTotalScore . logDealt) rounds),
       counterexample "the winner is not the team with the higher score" $
-        getWinner end === Just (leading (getTotalScore end))
+        getWinner end === Just (leading (getTotalScore end)),
+      counterexample "playing again did not reset the scores" $
+        (previousRounds restarted, getTotalScore restarted, getWinner restarted)
+          === ([], (0, 0), Nothing),
+      counterexample "playing again did not deal a new hand" $
+        (handSizes restarted, length (getKitty restarted), getTricks restarted)
+          === ([12, 12, 12, 12], 5, []),
+      counterexample "playing again did not keep the seats" $
+        playersByConnId restarted === seated,
+      counterexample "the deal did not pass to the left for the new game" $
+        (dealer restarted, getCurrentPlayer restarted)
+          === (enumNext (dealer end), enumNext (enumNext (dealer end)))
     ]
   where
     -- Restated here rather than taken from the game, to check it against.
@@ -1092,18 +1159,25 @@ sizesWithKitty :: GameState -> [Int]
 sizesWithKitty state =
   [if Just player == fmap fst (getBid state) then 17 else 12 | player <- players]
 
+-- Someone in every seat, so that losing the seats would show.
+seated :: Map String Player
+seated = Map.fromList (zip ["north", "east", "south", "west"] players)
+
 randomGame :: StdGen -> Gen (Either String GameLog)
 randomGame gen =
   either (pure . Left) (playRounds maxRounds []) $
-    reducerSafe initialGameState {g = gen} (dealer initialGameState, Deal)
+    reducerSafe initialGameState {g = gen, playersByConnId = seated} (dealer initialGameState, Deal)
 
 playRounds :: Int -> [RoundLog] -> GameState -> Gen (Either String GameLog)
 playRounds roundsLeft played state
-  | getGameOver state = pure (Right (GameLog (reverse played) state))
   | roundsLeft == 0 = pure (Left ("the game did not end in " <> show maxRounds <> " rounds"))
   | otherwise =
-    playRound state `andThen` \(logged, following) ->
-      playRounds (roundsLeft - 1) (logged : played) following
+    playRound state `andThen` \(logged, end) ->
+      let rounds = logged : played
+          finish = fmap (GameLog (reverse rounds) end) <$> confirmRound end
+       in if getGameOver end
+            then finish
+            else confirmRound end `andThen` playRounds (roundsLeft - 1) rounds
 
 -- The move limits only guard against a player or game that makes no progress.
 playRound :: GameState -> Gen (Either String (RoundLog, GameState))
@@ -1116,7 +1190,7 @@ playRound dealt =
           case getLastRound end of
             Nothing -> pure (Left "the round was not scored")
             Just (_, scores) ->
-              fmap ((,) (RoundLog dealt picked shed scores)) <$> confirmRound end
+              pure (Right (RoundLog dealt picked shed scores, end))
   where
     isScored state = length (previousRounds state) > length (previousRounds dealt)
 
@@ -1143,18 +1217,18 @@ playUntil movesLeft done chooseMove state
           pure (Left (show move <> " gave the wrong trick summary at " <> show state))
         | otherwise -> playUntil (movesLeft - 1) done chooseMove moved
 
--- Unless the game is over, everyone confirms in a random order, some twice,
--- and nothing but the fourth player's confirmation may change the cards.
+-- Everyone confirms in a random order, some twice, and nothing but the fourth
+-- player's confirmation may change the cards or the scores.
 confirmRound :: GameState -> Gen (Either String GameState)
-confirmRound end
-  | getGameOver end = pure (Right end)
-  | otherwise = confirmInOrder <$> Test.QuickCheck.shuffle players <*> sublistOf players
+confirmRound end = confirmInOrder <$> Test.QuickCheck.shuffle players <*> sublistOf players
   where
     confirmInOrder order eager =
       let (early, final) = List.splitAt 3 order
           repeats = filter (`elem` early) eager
        in foldM confirmOne end (early <> repeats) >>= \waiting ->
-            if any (not . null . (`getHand` waiting)) players || getTricks waiting /= getTricks end
+            if any (not . null . (`getHand` waiting)) players
+              || getTricks waiting /= getTricks end
+              || previousRounds waiting /= previousRounds end
               then Left ("the next hand came before everyone confirmed at " <> show waiting)
               else foldM confirmOne waiting final
     confirmOne state player = reducerSafe state (player, Confirm)

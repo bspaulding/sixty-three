@@ -160,7 +160,7 @@
           "teamScores": [205, 210],
           "winner": "TeamTwoFour",
           "trick": {"takenBy": "PlayerTwo", "trickPoints": 40},
-          "finishedRound": {"roundScores": [205, 210], "stillToConfirm": []}
+          "finishedRound": {"roundScores": [205, 210], "stillToConfirm": ["PlayerOne", "PlayerThree", "PlayerFour"]}
         }
       }
     },

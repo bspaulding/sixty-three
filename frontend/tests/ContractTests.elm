@@ -148,7 +148,8 @@ gameWonState =
             { teamScores = ( 205, 210 )
             , winner = Just TeamTwoFour
             , trick = Just { takenBy = PlayerTwo, trickPoints = 40 }
-            , finishedRound = Just { roundScores = ( 205, 210 ), stillToConfirm = [] }
+            , finishedRound =
+                Just { roundScores = ( 205, 210 ), stillToConfirm = [ PlayerOne, PlayerThree, PlayerFour ] }
             }
     }
 

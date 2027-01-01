@@ -72,12 +72,11 @@ spec = do
       let next = maybeFinishRound (lastCardPlayed 230 210)
       getWinner next `shouldBe` Just TeamTwoFour
       map (length . (`getHand` next)) players `shouldBe` [0, 0, 0, 0]
-      confirmAll next `shouldBe` next
 
-    it "shows the round that ends the game, with nobody left to confirm" $ do
+    it "shows the round that ends the game, with everyone still to play again" $ do
       let next = maybeFinishRound (lastCardPlayed 230 210)
       summaryFinishedRound (summarize next)
-        `shouldBe` Just (FinishedRound (-25, 0) [])
+        `shouldBe` Just (FinishedRound (-25, 0) players)
 
   describe "double 63" $ do
     it "scores the bidding team double when it takes all 63 points" $ do

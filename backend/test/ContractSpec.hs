@@ -73,11 +73,12 @@ expectedMessages =
       ("sessionTakenOver", SessionTakenOver)
     ]
 
--- | Both teams passed 200 in the same round, teams two/four by more.
+-- | Both teams passed 200 in the same round, teams two/four by more, and
+-- PlayerTwo has agreed to play again.
 gameWonState :: GameState
 gameWonState =
   trickTakenState
-    { roundOver = Just noConfirmations,
+    { roundOver = confirm PlayerTwo noConfirmations,
       previousRounds =
         [((PlayerOne, 25), Map.fromList [(PlayerOne, 205), (PlayerTwo, 210)])]
     }

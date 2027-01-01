@@ -567,7 +567,10 @@ gameOverView model player winner state =
             [ text (playerName model first ++ " and " ++ playerName model second ++ " win!") ]
         , case state.summary.finishedRound of
             Just finished ->
-                lastTrickView model player finished state
+                div []
+                    [ lastTrickView model player finished state
+                    , confirmView playAgain model player finished.stillToConfirm
+                    ]
 
             Nothing ->
                 text ""
@@ -581,7 +584,7 @@ roundOverView model player finished state =
         , bidView model state
         , trumpView state
         , lastTrickView model player finished state
-        , confirmView model player finished.stillToConfirm
+        , confirmView nextHand model player finished.stillToConfirm
         ]
 
 
@@ -601,14 +604,39 @@ roundScoreView scores =
     teamScoresTable "round-scores" "This round" scores
 
 
-confirmView : Model -> GamePlayer -> List GamePlayer -> Html Msg
-confirmView model player stillToConfirm =
+{-| The wording for what everyone is being asked to agree to.
+-}
+type alias ConfirmPrompt =
+    { buttonId : String
+    , label : String
+    , waiting : String
+    }
+
+
+nextHand : ConfirmPrompt
+nextHand =
+    { buttonId = "confirm-round"
+    , label = "Continue to the next hand"
+    , waiting = "Waiting for the others to continue."
+    }
+
+
+playAgain : ConfirmPrompt
+playAgain =
+    { buttonId = "play-again"
+    , label = "Play again"
+    , waiting = "Waiting for the others to play again."
+    }
+
+
+confirmView : ConfirmPrompt -> Model -> GamePlayer -> List GamePlayer -> Html Msg
+confirmView prompt model player stillToConfirm =
     div []
         [ if List.member player stillToConfirm then
-            button [ id "confirm-round", onClick (TakeGameAction Confirm) ] [ text "Continue to the next hand" ]
+            button [ id prompt.buttonId, onClick (TakeGameAction Confirm) ] [ text prompt.label ]
 
           else
-            div [] [ text "Waiting for the others to continue." ]
+            div [] [ text prompt.waiting ]
         , div [ class "still-to-confirm" ]
             [ text ("Still to confirm: " ++ String.join ", " (List.map (playerName model) stillToConfirm)) ]
         ]
@@ -897,7 +925,7 @@ roomView roomId model =
                         gameView model player state
 
                     Nothing ->
-                        div [] [ text "Oops, you are not a player in the game! TODO: Build an observer view?" ]
+                        div [] [ text "This game has already started, so there is no seat for you." ]
 
             _ ->
                 div [] [ button [ id "start-game", onClick StartGame ] [ text "Start Game" ] ]

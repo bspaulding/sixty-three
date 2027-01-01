@@ -1,6 +1,6 @@
 // Acceptance test: four bots play a full game through the browser UI, leaving
-// and rejoining along the way.
-// Exits 0 only if the game finishes and every invariant holds.
+// and rejoining along the way, then agree to play again.
+// Exits 0 only if the game finishes, a new one starts and every invariant holds.
 const playwright = require("playwright");
 const {
   HAND_SIZE,
@@ -407,7 +407,7 @@ async function assertRoundBoundary(players, phase, pending) {
     const views = await snapshots(players);
     if (!views.some(isRoundOnShow)) return;
     await assertRoundOnShow(players);
-    // A won game asks for no confirmation.
+    // After the winning trick it is `playAgain` that checks who is awaited.
     if (views.every((view) => view.winner === "")) {
       await assertAwaiting(players, PLAYER_NAMES);
     }
@@ -416,6 +416,94 @@ async function assertRoundBoundary(players, phase, pending) {
   if (pending.length === 1) return assertNextHandDealt(players);
   await assertRoundOnShow(players);
   await assertAwaiting(players, await unconfirmedNames(players));
+}
+
+// ---- Playing again ----
+
+// The finished game stays on show to all four: its result, its scores and the
+// last trick.
+async function assertResultOnShow(players, { scores, winner }) {
+  await assertRoundOnShow(players);
+  const views = await snapshots(players);
+  const bad = views.findIndex(
+    (view) => view.winner !== winner || view.scores.join() !== scores.join()
+  );
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      `the result "${winner}" to stay until all four agree to play again`,
+      "it shows something else"
+    );
+  }
+}
+
+// Each is rejoined during the game over screen, just before their turn to agree:
+// one who has already agreed, then one who has not.
+const GAME_OVER_REJOINS = [
+  [],
+  [
+    { leave: reload, seat: 0 },
+    { leave: closeAndReopen, seat: 1 },
+  ],
+  [{ leave: dropSocket, seat: 0 }],
+  [{ leave: openSecondTab, seat: 3 }],
+];
+
+const agreeToPlayAgain = (player, players) =>
+  sendAndSync(player, players, "agreed to play again", () =>
+    player.page.click("#play-again")
+  );
+
+async function assertNewGame(players) {
+  await assertNextHandDealt(players);
+  const views = await snapshots(players);
+  const bad = views.findIndex(
+    (view) =>
+      view.winner !== "" ||
+      view.scores.join() !== "0,0" ||
+      !["bid", "waitBid"].includes(phaseOf(view))
+  );
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      "a new game with no score, open to bidding",
+      "it shows something else"
+    );
+  }
+}
+
+// All four agree in turn. Nothing may be reset before the last of them does.
+async function playAgain(players, result, seat = 0) {
+  const rejoined = await GAME_OVER_REJOINS[seat].reduce(
+    async (previous, check) => rejoin(await previous, check),
+    players
+  );
+  await assertResultOnShow(rejoined, result);
+  await assertAwaiting(rejoined, PLAYER_NAMES.slice(seat));
+  await agreeToPlayAgain(rejoined[seat], rejoined);
+  console.log(`${rejoined[seat].name} agreed to play again`);
+  await assertNoErrors(rejoined);
+  if (seat + 1 < rejoined.length) {
+    return playAgain(rejoined, result, seat + 1);
+  }
+  await assertNewGame(rejoined);
+  return rejoined;
+}
+
+// Someone who joins after the start has no seat, so is offered nothing to do.
+async function assertLateJoinerHasNoSeat(browser, roomId) {
+  const { player } = await joinPlayer(browser, "five", roomId);
+  if (!(await shows(player.page, "there is no seat for you"))) {
+    throw await failure([player], "to be told there is no seat", "it was not");
+  }
+  const { hand } = await snapshot(player.page);
+  const offered = await player.page.locator("#start-game").count();
+  if (hand.length > 0 || offered > 0) {
+    throw await failure([player], "no cards and no way to start", "it has one");
+  }
+  await assertNoErrors([player]);
+  console.log("a late joiner was offered no seat");
+  await player.context.close();
 }
 
 // Returns { kind: "waiting" | "moved" | "gameOver" }; failures are thrown.
@@ -692,9 +780,9 @@ async function playGame(game, moves = 0, lastMoveAt = Date.now()) {
     }
     // The last trick stays alongside the result, even after rejoining.
     await assertRoundOnShow(players);
-    const rejoined = await rejoin(players, { leave: reload, seat: 0 });
-    await assertRoundOnShow(rejoined);
-    return assertFinalScores(rejoined, outcomes);
+    const score = await assertFinalScores(players, outcomes);
+    await playAgain(players, outcomes[0]);
+    return score;
   }
 
   const moved = outcomes.filter((outcome) => outcome.kind === "moved").length;
@@ -782,6 +870,8 @@ async function runTest(browser) {
     host.page.click("#start-game")
   );
   await assertNoErrors(players);
+  const roomId = await host.page.locator("#room-id").innerText();
+  await assertLateJoinerHasNoSeat(browser, roomId);
   return playGame({
     players,
     rejoins: MID_TRICK_REJOINS,
