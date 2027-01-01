@@ -46,4 +46,4 @@ run = do
   delay <- liftIO (lookupEnv "CPU_DELAY_MS") >>= either throwString pure . cpuDelayFrom
   logInfo "Running on port 3000"
   initialState <- newMVar newServerStateWS
-  liftIO $ runEnv 3000 (app delay initialState sixtyThree)
+  liftIO $ runEnv 3000 (app (afterDelay delay) initialState sixtyThree)

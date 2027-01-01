@@ -9,7 +9,7 @@
 -- - Each connection in the room is sent its own view of the new state, never the state itself
 -- - Each change to a game asks, after a pause, what its CPU seats would do next
 
-module Server (CpuDelay (..), app) where
+module Server (CpuDelay (..), CpuSchedule (..), afterDelay, app) where
 
 import Control.Concurrent (MVar, forkIO, modifyMVar_, threadDelay)
 import Control.Exception (Handler (..), IOException, catches, finally, handle, throwIO)
@@ -37,8 +37,16 @@ import WaiAppStatic.Types (unsafeToPiece)
 newtype CpuDelay = CpuDelay Int
   deriving (Eq, Show)
 
-app :: forall s action view. (ToJSON view, FromJSON action, Show action) => CpuDelay -> MVar (ServerStateWS Connection s) -> Game s action view -> Application
-app (CpuDelay delay) stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
+-- | How a CPU turn is put off until later. The caller is holding the lock, so
+-- this must not run the turn itself, or wait for it.
+newtype CpuSchedule = CpuSchedule (IO () -> IO ())
+
+-- | Takes each turn after the pause, on a thread of its own.
+afterDelay :: CpuDelay -> CpuSchedule
+afterDelay (CpuDelay delay) = CpuSchedule $ \turn -> void (forkIO (threadDelay delay >> turn))
+
+app :: forall s action view. (ToJSON view, FromJSON action, Show action) => CpuSchedule -> MVar (ServerStateWS Connection s) -> Game s action view -> Application
+app (CpuSchedule later) stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
   where
     wsApp :: ServerApp
     wsApp pending_conn = do
@@ -77,12 +85,9 @@ app (CpuDelay delay) stateM game = websocketsOr defaultConnectionOptions wsApp b
       mapM_ (uncurry scheduleCpuTurn) (changedGames (serverState before) (serverState after))
       return after
 
-    -- The wait is on a thread of its own, without the lock. The turn is not
-    -- taken if the game has changed by the end of it.
+    -- The turn is not taken if the game has changed by the time it comes.
     scheduleCpuTurn :: RoomId -> Revision -> IO ()
-    scheduleCpuTurn room revision = void . forkIO $ do
-      threadDelay delay
-      change (return . playCpuMove game room revision)
+    scheduleCpuTurn room revision = later (change (return . playCpuMove game room revision))
 
     -- Every connection ends with the client leaving, so that is not a failure of
     -- the handler. Anything else still propagates.

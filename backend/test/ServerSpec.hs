@@ -4,15 +4,18 @@
 -- executable runs, so that per-request effects in Server are covered.
 module ServerSpec (spec) where
 
-import Control.Concurrent (newEmptyMVar, newMVar, putMVar, takeMVar, threadDelay)
+import Control.Concurrent (MVar, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar, threadDelay)
+import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
 import Control.Exception (SomeException, catch, throwIO, try)
 import Control.Monad (replicateM, void)
 import Data.Aeson
 import Data.Aeson.Types (parseMaybe)
 import GHC.Clock (getMonotonicTimeNSec)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map as Map
 import qualified Data.Text as T
 import GameAction
+import GameState (GameState)
 import Player
 import Network.Wai (Application)
 import Network.Wai.Handler.Warp (Port, testWithApplication, withApplication)
@@ -34,30 +37,65 @@ withServer action = do
   testWithApplication (pure server) action
 
 newApp :: IO Application
-newApp = newAppWith (CpuDelay 0)
+newApp = newAppWith (afterDelay (CpuDelay 0))
 
-newAppWith :: CpuDelay -> IO Application
-newAppWith delay = do
+newAppWith :: CpuSchedule -> IO Application
+newAppWith schedule = snd <$> newServer schedule
+
+newServer :: CpuSchedule -> IO (MVar (ServerStateWS WS.Connection GameState), Application)
+newServer schedule = do
   setStdGen (mkStdGen 1)
   stateM <- newMVar newServerStateWS
-  pure (app delay stateM sixtyThree)
+  pure (stateM, app schedule stateM sixtyThree)
 
--- | Long enough to be told apart from the time a message takes.
-slow :: CpuDelay
-slow = CpuDelay 400000
+-- | A server whose CPU turns wait for the test to take them, so that no test
+-- depends on how long anything takes.
+data Held = Held
+  { heldPort :: Port,
+    heldState :: MVar (ServerStateWS WS.Connection GameState),
+    -- | The turns asked for and not yet taken, oldest first.
+    heldTurns :: Chan (IO ()),
+    heldCount :: IORef Int
+  }
+
+withHeldTurns :: (Held -> IO a) -> IO a
+withHeldTurns action = do
+  turns <- newChan
+  asked <- newIORef 0
+  (stateM, server) <-
+    newServer . CpuSchedule $ \turn -> atomicModifyIORef' asked (\n -> (n + 1, ())) >> writeChan turns turn
+  testWithApplication (pure server) $ \port -> action (Held port stateM turns asked)
+
+nextTurn :: Held -> IO (IO ())
+nextTurn held =
+  timeout 5000000 (readChan (heldTurns held))
+    >>= maybe (fail "no CPU turn was asked for") pure
+
+-- | Waits until the server is done with everything the connection has sent, and
+-- expects to have been sent nothing else meanwhile.
+nothingBefore :: WS.Connection -> IO ()
+nothingBefore conn = do
+  send conn (SetPlayerName "Ada")
+  nextType conn `shouldReturn` Just "PlayerNameChanged"
+
+nextType :: WS.Connection -> IO (Maybe String)
+nextType conn =
+  timeout 5000000 (WS.receiveData conn)
+    >>= maybe (fail "timed out waiting for a message") (either fail (pure . field "type") . eitherDecode)
 
 -- | One person playing three CPUs, who has just passed, so that the CPU in the
--- next seat is to bid. The action gets the room and the connection.
-afterPassing :: CpuDelay -> (String -> WS.Connection -> IO a) -> IO a
-afterPassing delay action = do
-  server <- newAppWith delay
-  testWithApplication (pure server) $ \port ->
-    withClient port $ \conn -> do
-      room <- createRoom conn
-      _ <- dealHands room conn
-      send conn (GameAction BidPass)
-      _ <- receiveType "State" conn
-      action room conn
+-- next seat is to bid. The action gets the room, the connection, and the turns
+-- asked for on the deal and on the pass.
+afterPassing :: Held -> (String -> WS.Connection -> IO () -> IO () -> IO a) -> IO a
+afterPassing held action =
+  withClient (heldPort held) $ \conn -> do
+    room <- createRoom conn
+    _ <- dealHands room conn
+    dealt <- nextTurn held
+    send conn (GameAction BidPass)
+    _ <- receiveType "State" conn
+    passed <- nextTurn held
+    action room conn dealt passed
 
 -- | The seat to move in the next state sent.
 nextInControl :: WS.Connection -> IO Player
@@ -280,33 +318,68 @@ spec = describe "app" $ do
           mapM (requireField "playerInControl") states
             `shouldReturn` [PlayerTwo, PlayerThree, PlayerFour, PlayerTwo]
 
-    it "wait before moving" $
-      afterPassing slow $ \_ conn -> do
-        (waited, player) <- timed (nextInControl conn)
-        player `shouldBe` PlayerThree
-        waited `shouldSatisfy` (>= 300000)
+    it "wait before moving" $ do
+      server <- newAppWith (afterDelay (CpuDelay 400000))
+      testWithApplication (pure server) $ \port ->
+        withClient port $ \conn -> do
+          room <- createRoom conn
+          _ <- dealHands room conn
+          -- Timed from before the move which the CPU waits after, so a slow
+          -- machine can only make it longer.
+          (waited, player) <- timed $ do
+            send conn (GameAction BidPass)
+            _ <- receiveType "State" conn
+            nextInControl conn
+          player `shouldBe` PlayerThree
+          waited `shouldSatisfy` (>= 400000)
 
-    it "do not hold up other requests while they wait" $
-      afterPassing (CpuDelay 2000000) $ \_ conn -> do
-        send conn (SetPlayerName "Ada")
-        (waited, _) <- timed (receiveType "PlayerNameChanged" conn)
-        waited `shouldSatisfy` (< 1000000)
+    it "do not hold up other requests while they wait" $ do
+      server <- newAppWith (afterDelay (CpuDelay 60000000))
+      testWithApplication (pure server) $ \port ->
+        withClient port $ \conn -> do
+          room <- createRoom conn
+          _ <- dealHands room conn
+          send conn (GameAction BidPass)
+          _ <- receiveType "State" conn
+          nothingBefore conn
 
-    it "start the wait again when the game changes under them" $
-      afterPassing slow $ \_ conn -> do
-        threadDelay 200000
-        -- A late confirmation is accepted, and is sent back as a state.
-        send conn (GameAction Confirm)
-        nextInControl conn `shouldReturn` PlayerTwo
-        (waited, player) <- timed (nextInControl conn)
-        player `shouldBe` PlayerThree
-        waited `shouldSatisfy` (>= 300000)
+    it "drop a turn that the game has changed under" $
+      withHeldTurns $ \held ->
+        afterPassing held $ \_ conn _ passed -> do
+          -- A late confirmation is accepted, and is sent back as a state.
+          send conn (GameAction Confirm)
+          nextInControl conn `shouldReturn` PlayerTwo
+          confirmed <- nextTurn held
+          passed
+          nothingBefore conn
+          confirmed
+          nextInControl conn `shouldReturn` PlayerThree
 
     it "stop once the room is dropped" $
-      afterPassing slow $ \room conn -> do
-        send conn (LeaveRoom room)
-        _ <- receiveType "LeftRoom" conn
-        timeout 1200000 (WS.receiveData conn :: IO T.Text) `shouldReturn` Nothing
+      withHeldTurns $ \held ->
+        afterPassing held $ \room conn _ passed -> do
+          asked <- readIORef (heldCount held)
+          send conn (LeaveRoom room)
+          _ <- receiveType "LeftRoom" conn
+          nothingBefore conn
+          passed
+          -- Nothing is left to play, and nothing more has been asked for.
+          readIORef (heldCount held) `shouldReturn` asked
+          state <- serverState <$> readMVar (heldState held)
+          Map.keys (stateByRoom state) `shouldBe` []
+
+    it "stop once only watchers are left" $
+      withHeldTurns $ \held ->
+        afterPassing held $ \room conn _ passed ->
+          withClient (heldPort held) $ \watcher -> do
+            joinRoom room watcher
+            _ <- receiveType "State" watcher
+            send conn (LeaveRoom room)
+            _ <- receiveType "State" watcher
+            leftBehind <- nextTurn held
+            passed
+            leftBehind
+            nothingBefore watcher
 
   it "refuses to restart a game" $
     withServer $ \port ->
