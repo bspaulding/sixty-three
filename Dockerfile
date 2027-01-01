@@ -22,6 +22,8 @@ RUN npm run build
 # Must match the Ubuntu release of the backend build image (22.04 for
 # fpco/stack-build:lts-23.7), or the binary fails to start on an older glibc.
 FROM ubuntu:22.04
+# Links the published GHCR package to this repository.
+LABEL org.opencontainers.image.source="https://github.com/bspaulding/sixty-three"
 ENV PORT 80
 EXPOSE $PORT
 RUN mkdir -p /opt/app
