@@ -4,7 +4,7 @@
 -- executable runs, so that per-request effects in Server are covered.
 module ServerSpec (spec) where
 
-import Control.Concurrent (newEmptyMVar, newMVar, putMVar, takeMVar)
+import Control.Concurrent (newEmptyMVar, newMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception (SomeException, catch, throwIO, try)
 import Control.Monad (replicateM, void)
 import Data.Aeson
@@ -159,6 +159,11 @@ spec = describe "app" $ do
 
   it "ends normally when a client drops the connection" $
     handlerFailureAfter (const (pure ())) `shouldReturn` Nothing
+
+  -- Closing a socket with something still unread resets it.
+  it "ends normally when a client drops the connection with a reply unread" $
+    handlerFailureAfter (\conn -> send conn (SetPlayerName "Ada") >> threadDelay 100000)
+      `shouldReturn` Nothing
 
   it "ends normally when a client closes the connection" $
     handlerFailureAfter closeCleanly `shouldReturn` Nothing
