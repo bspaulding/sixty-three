@@ -195,6 +195,38 @@ spec = do
         (getStateInRoom roomId . fst <$> result) `shouldBe` Just <$> expectedState
         snd <$> result `shouldBe` (\s -> [(connId, SocketResponse.State (TestView connId s))]) <$> expectedState
 
-      it "forwards initializer error" $ do
-        let result = reducer newServerState connId (InitRoom roomId)
-        result `shouldBe` Left "nobody in the room yet!"
+      let needsTwo =
+            testGame
+              { gameInitializer = \gen ids ->
+                  if length ids < 2 then Left "not enough players" else testInitializer gen ids
+              }
+      let alone = moveClientToRoom roomId connId newServerState
+      let initWith game state = serverStateReducer game g state connId (InitRoom roomId)
+
+      it "forwards initializer error" $
+        initWith needsTwo alone `shouldBe` Left "not enough players"
+
+      it "can be tried again after the initializer fails" $ do
+        let joined = moveClientToRoom roomId "other" alone
+        (getStateInRoom roomId . fst <$> initWith needsTwo joined)
+          `shouldBe` Right (Just (initialRoomState ["other", connId]))
+
+      it "does not restart a game that the room already has" $ do
+        let playing = setStateInRoom roomId (TestState "updated" [connId]) alone
+        reducer playing connId (InitRoom roomId)
+          `shouldBe` Left "This room already has a game."
+
+      it "does not restart a game when the room id is typed in another case" $ do
+        let playing = setStateInRoom roomId (TestState "updated" [connId]) alone
+        reducer playing connId (InitRoom "ABCD")
+          `shouldBe` Left "This room already has a game."
+
+      it "rejects a sender who is not in any room" $ do
+        let others = moveClientToRoom roomId "other" newServerState
+        reducer others connId (InitRoom roomId)
+          `shouldBe` Left "You are not in that room."
+
+      it "rejects a sender who is in a different room" $ do
+        let elsewhere = moveClientToRoom "wxyz" connId (moveClientToRoom roomId "other" newServerState)
+        reducer elsewhere connId (InitRoom roomId)
+          `shouldBe` Left "You are not in that room."
