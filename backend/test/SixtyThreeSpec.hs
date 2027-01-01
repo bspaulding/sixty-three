@@ -1,7 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE NoImplicitPrelude #-}
 
-module SixtyThreeSpec (spec) where
+module SixtyThreeSpec
+  ( spec,
+    -- the random test player, also used as the CPU player's opponent
+    chooseBid,
+    chooseTrump,
+    shedOptions,
+    legalPlays,
+  )
+where
 
 import Card
 import qualified Data.List as List
