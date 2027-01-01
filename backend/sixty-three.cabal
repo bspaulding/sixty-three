@@ -30,6 +30,7 @@ library
       GameState
       Import
       Player
+      PlayerView
       Run
       Server
       ServerState
@@ -97,6 +98,7 @@ test-suite sixty-three-test
   main-is: Spec.hs
   other-modules:
       ContractSpec
+      PlayerViewSpec
       ReducerSafeConnsSpec
       ServerSpec
       ServerStateSpec

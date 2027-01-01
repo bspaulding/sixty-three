@@ -124,6 +124,7 @@ newGameState : GameState
 newGameState =
     { playerInControl = PlayerOne
     , hands = Dict.empty
+    , handSizes = Dict.empty
     , cardsInPlay = Dict.empty
     , trump = Nothing
     , currentBid = Nothing
@@ -140,11 +141,9 @@ midRoundState =
     { playerInControl = PlayerTwo
     , hands =
         Dict.fromList
-            [ ( "PlayerOne", List.map (FaceCard Hearts) [ Two, Three, Four ] )
-            , ( "PlayerTwo", List.map (FaceCard Diamonds) [ Five, Six, Seven, Eight ] )
-            , ( "PlayerThree", List.map (FaceCard Clubs) [ Nine, Ten, Jack ] )
-            , ( "PlayerFour", List.map (FaceCard Spades) [ Queen, King, Ace ] )
-            ]
+            [ ( "PlayerTwo", List.map (FaceCard Diamonds) [ Five, Six, Seven, Eight ] ) ]
+    , handSizes =
+        Dict.fromList [ ( "PlayerOne", 3 ), ( "PlayerTwo", 4 ), ( "PlayerThree", 3 ), ( "PlayerFour", 3 ) ]
     , cardsInPlay = Dict.fromList [ ( "PlayerTwo", Joker ) ]
     , trump = Just Spades
     , currentBid = Just ( PlayerTwo, 30 )

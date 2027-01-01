@@ -1,10 +1,12 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -- Server and ServerState should be generic, not tied to this specific game.
 -- Here's the vision:
 -- - You have a ServerState GameState, which holds the lobby/room operations/room state access
 -- - The Server takes a "safe" reducer for GameState, ie GameState -> GameAction -> Either String GameState
 -- - Server forwards all game actions to the reducer, updating the mVar for the room if Right
+-- - Each connection in the room is sent its own view of the new state, never the state itself
 
 module Server (app) where
 
@@ -15,14 +17,11 @@ import Data.Aeson
 import qualified Data.Text as T
 import Data.UUID as UUID
 import Data.UUID.V4 as UUID
-import GameAction
-import GameState
 import Network.HTTP.Types ()
 import Network.Wai
 import Network.Wai.Application.Static
 import Network.Wai.Handler.WebSockets
 import Network.WebSockets
-import Player
 import ServerState
 import SocketRequest
 import SocketResponse
@@ -30,10 +29,8 @@ import System.Random
 import Token
 import WaiAppStatic.Types (unsafeToPiece)
 
--- TODO: why do i have to fix action and state here?!
--- app :: (ToJSON s, ToJSON a, FromJSON a, Show a, Show s) => MVar (ServerStateWS Connection s) -> (s -> a -> Either String s) -> ([ConnId] -> s) -> Application
-app :: MVar (ServerStateWS Connection GameState) -> (GameState -> ConnId -> GameAction -> Either String GameState) -> (StdGen -> [ConnId] -> Either String GameState) -> Application
-app stateM roomStateReducer roomStateInitializer = websocketsOr defaultConnectionOptions wsApp backupApp
+app :: forall s action view. (ToJSON view, FromJSON action, Show action) => MVar (ServerStateWS Connection s) -> Game s action view -> Application
+app stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
   where
     wsApp :: ServerApp
     wsApp pending_conn = do
@@ -45,26 +42,25 @@ app stateM roomStateReducer roomStateInitializer = websocketsOr defaultConnectio
       modifyMVar_ stateM $ \state -> do
         let connected = connect client state
         return connected {serverState = registerSession secret socketId (serverState connected)}
-      -- TODO: why do i have to fix the inner SocketResponse a here?
       mapM_
         (reply client)
-        [IdentifyConnection socketId :: SocketResponse GameState, SessionToken secret]
+        [IdentifyConnection socketId :: SocketResponse view, SessionToken secret]
       flip finally (leave socketId) . handle ignoreClientLeaving $
         withPingThread conn 30 (return ()) $
           forever $ do
             msg <- receiveData conn
-            case (decode msg :: Maybe (SocketRequest GameAction)) of
+            case (decode msg :: Maybe (SocketRequest action)) of
               Just socketRequest -> do
                 print socketRequest
                 modifyMVar_ stateM $ \state -> do
                   stdGen <- newStdGen
-                  let (updated, outputs) = handleRequest roomStateReducer roomStateInitializer stdGen socketId socketRequest state
+                  let (updated, outputs) = handleRequest game stdGen socketId socketRequest state
                   mapM_ (uncurry reply) outputs
                   return updated
               Nothing -> do
                 -- The message itself is not logged: it may hold a token.
                 putStrLn $ "Failed to parse message from " ++ socketId
-                reply client (ErrorResponse "Failed to parse message." :: SocketResponse GameState)
+                reply client (ErrorResponse "Failed to parse message." :: SocketResponse view)
 
     -- Every connection ends with the client leaving, so that is not a failure of
     -- the handler. Anything else still propagates.

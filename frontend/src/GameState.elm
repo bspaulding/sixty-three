@@ -13,7 +13,10 @@ import Summary exposing (Summary)
 
 type alias GameState =
     { playerInControl : GamePlayer
+
+    -- Only this player's own hand is sent; `handSizes` counts everyone's.
     , hands : Dict.Dict String (List Card.Card)
+    , handSizes : Dict.Dict String Int
     , cardsInPlay : Dict.Dict String Card.Card
     , trump : Maybe Suit
     , currentBid : Maybe ( GamePlayer, Int )
@@ -30,6 +33,7 @@ decode =
     D.succeed GameState
         |> DP.required "playerInControl" GamePlayer.decode
         |> DP.required "hands" (haskellMap D.string (D.list Card.cardDecoder))
+        |> DP.required "handSizes" (haskellMap D.string D.int)
         |> DP.required "cardsInPlay" (haskellMap D.string Card.cardDecoder)
         |> DP.required "trump" (D.maybe Suit.decode)
         |> DP.required "currentBid" (D.maybe (D.map2 Tuple.pair (D.index 0 GamePlayer.decode) (D.index 1 D.int)))
@@ -60,9 +64,8 @@ passCount =
 
 allPlayersDiscarded : GameState -> Bool
 allPlayersDiscarded game =
-    game.hands
+    game.handSizes
         |> Dict.values
-        |> List.map List.length
         |> List.all (\x -> x <= 6)
 
 

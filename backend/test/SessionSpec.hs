@@ -16,9 +16,13 @@ import Token
 data TestState = TestState [ConnId]
   deriving (Eq, Show)
 
+-- | What a connection is sent: who it is for, and the state.
+data TestView = TestView ConnId TestState
+  deriving (Eq, Show)
+
 type Server = ServerStateWS () TestState
 
-type Sent = [(Client (), SocketResponse TestState)]
+type Sent = [(Client (), SocketResponse TestView)]
 
 testReducer :: TestState -> ConnId -> () -> Either String TestState
 testReducer s _ () = Right s
@@ -27,7 +31,9 @@ testInitializer :: StdGen -> [ConnId] -> Either String TestState
 testInitializer _ = Right . TestState
 
 request :: SocketId -> SocketRequest () -> Server -> (Server, Sent)
-request = handleRequest testReducer testInitializer (mkStdGen 1)
+request = handleRequest testGame (mkStdGen 1)
+  where
+    testGame = Game testReducer testInitializer TestView
 
 sending :: SocketId -> SocketRequest () -> Server -> Server
 sending sid r = fst . request sid r
@@ -62,7 +68,7 @@ started = sending "ada" (InitRoom "lcbg") lobbyOfTwo
 bothNames :: Map.Map ConnId String
 bothNames = Map.fromList [("ada", "Ada"), ("grace", "Grace")]
 
-to :: SocketId -> Sent -> [SocketResponse TestState]
+to :: SocketId -> Sent -> [SocketResponse TestView]
 to sid outputs = [response | ((target, ()), response) <- outputs, target == sid]
 
 spec :: Spec
@@ -86,7 +92,7 @@ spec = describe "sessions" $ do
                        { snapshotConnId = "ada",
                          snapshotRoomId = Just "lcbg",
                          snapshotPlayerNames = bothNames,
-                         snapshotState = getStateInRoom "lcbg" (serverState started)
+                         snapshotState = TestView "ada" <$> getStateInRoom "lcbg" (serverState started)
                        }
                  ]
 
@@ -120,14 +126,14 @@ spec = describe "sessions" $ do
 
   it "does not seat an absent player when the game starts" $ do
     let outputs = snd (request "grace" (InitRoom "lcbg") (disconnect "ada" lobbyOfTwo))
-    to "grace" outputs `shouldBe` [State (TestState ["grace"])]
+    to "grace" outputs `shouldBe` [State (TestView "grace" (TestState ["grace"]))]
 
   it "does not change the seating order when a player rejoins" $ do
     let resumed = sending "new" (resumeFrom "ada" "tab" False) (open "new" (disconnect "ada" lobbyOfTwo))
     getRoomConnIds "lcbg" (serverState resumed)
       `shouldBe` getRoomConnIds "lcbg" (serverState lobbyOfTwo)
     let outputs = snd (request "new" (InitRoom "lcbg") resumed)
-    to "new" outputs `shouldBe` [State (TestState ["grace", "ada"])]
+    to "new" outputs `shouldBe` [State (TestView "ada" (TestState ["grace", "ada"]))]
 
   describe "when the old socket is still open" $ do
     let (taken, outputs) = request "new" (resumeFrom "ada" "newer" False) (open "new" started)
@@ -170,7 +176,7 @@ spec = describe "sessions" $ do
     it "never appear when requests, responses or server state are shown" $ do
       let shown =
             show (resumeFrom "ada" "tab" False)
-              ++ show (SessionToken (tokenFor "ada") :: SocketResponse TestState)
+              ++ show (SessionToken (tokenFor "ada") :: SocketResponse TestView)
               ++ show (serverState started)
       ("secret-" `isInfixOf` shown) `shouldBe` False
 

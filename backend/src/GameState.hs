@@ -6,13 +6,10 @@ module GameState where
 
 import Card
 import Data.Aeson
-import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.Map as Map
 import GHC.Generics
 import Player
 import System.Random
-import System.Random.Internal
-import qualified System.Random.SplitMix as SM
 import Util (safeHead)
 
 -- lists of cards should probably be sets of cards
@@ -34,12 +31,9 @@ data GameState = GameState
   }
   deriving (Eq, Generic, Show)
 
-instance ToJSON StdGen where
-  toJSON stdGen = case SM.unseedSMGen (unStdGen stdGen) of
-                    (seed, gamma)  -> object ["type" .= ("SMGen":: String), "payload" .= object ["seed" .= seed, "gamma" .= gamma]]
-
 -- | What the clients are told about the state so that they do not have to know
 -- the scoring rules. It is derived whenever the state is sent, never stored.
+-- The state itself has no JSON form: see `PlayerView` for what is sent.
 data Summary = Summary
   { -- | Players one and three, then players two and four.
     summaryTeamScores :: (Integer, Integer),
@@ -62,12 +56,6 @@ instance ToJSON Summary where
         "gameOver" .= summaryGameOver summary,
         "trick" .= summaryTrick summary
       ]
-
--- | The fields of the state, plus its summary.
-instance ToJSON GameState where
-  toJSON state = case genericToJSON defaultOptions state of
-    Object fields -> Object (KeyMap.insert "summary" (toJSON (summarize state)) fields)
-    other -> other
 
 summarize :: GameState -> Summary
 summarize state =

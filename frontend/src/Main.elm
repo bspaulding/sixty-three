@@ -108,11 +108,9 @@ midGameInitState =
             , currentBid = Just ( PlayerFour, 25 )
             , hands =
                 Dict.fromList
-                    [ ( "PlayerFour", [ FaceCard Diamonds Three, FaceCard Diamonds Nine, FaceCard Diamonds Jack, FaceCard Diamonds King, FaceCard Spades Three ] )
-                    , ( "PlayerOne", [ FaceCard Hearts Seven, FaceCard Diamonds Five, FaceCard Clubs Six, FaceCard Clubs Eight, FaceCard Spades Five ] )
-                    , ( "PlayerThree", [ FaceCard Hearts Four, FaceCard Hearts Five, FaceCard Diamonds Six, FaceCard Diamonds Seven, FaceCard Spades Two ] )
-                    , ( "PlayerTwo", [ FaceCard Hearts Two, FaceCard Diamonds Two, FaceCard Diamonds Four, FaceCard Diamonds Ten, FaceCard Clubs Two ] )
+                    [ ( "PlayerThree", [ FaceCard Hearts Four, FaceCard Hearts Five, FaceCard Diamonds Six, FaceCard Diamonds Seven, FaceCard Spades Two ] )
                     ]
+            , handSizes = Dict.fromList [ ( "PlayerFour", 5 ), ( "PlayerOne", 5 ), ( "PlayerThree", 5 ), ( "PlayerTwo", 5 ) ]
             , playerInControl = PlayerFour
             , playersByConnId = Dict.fromList [ ( "player-four", PlayerFour ), ( "player-three", PlayerThree ), ( "player-one", PlayerOne ), ( "player-two", PlayerTwo ) ]
             , trump = Just Diamonds

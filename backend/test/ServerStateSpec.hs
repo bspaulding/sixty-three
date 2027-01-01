@@ -28,6 +28,18 @@ testReducer s connId a =
     Update -> Right s {s = "updated"}
     MakeError -> Left "oops"
 
+-- | What a connection is sent: who it is for, and the state.
+data TestView = TestView ConnId TestState
+  deriving (Eq, Show)
+
+testGame :: Game TestState TestAction TestView
+testGame =
+  Game
+    { gameReducer = testReducer,
+      gameInitializer = testInitializer,
+      gameView = TestView
+    }
+
 -- | A server with the given connections, using () in place of a websocket.
 serverWith :: [ConnId] -> ServerStateWS () TestState
 serverWith = foldl (\server connId -> connect (connId, ()) server) newServerStateWS
@@ -86,7 +98,7 @@ spec = do
 
   describe "serverStateReducer" $ do
     let g = mkStdGen 1
-    let reducer = serverStateReducer testReducer (testInitializer) g
+    let reducer = serverStateReducer testGame g
     let connId = "abcdefg"
     let roomId = "abcd"
 
@@ -159,7 +171,17 @@ spec = do
         let expectedState = TestState {s = "updated", connIds = [connId]}
         getStateInRoom roomId <$> state `shouldBe` Right (Just expectedState)
         let msgs = snd <$> result
-        msgs `shouldBe` Right [(connId, SocketResponse.State expectedState)]
+        msgs `shouldBe` Right [(connId, SocketResponse.State (TestView connId expectedState))]
+
+      it "sends each connection in the room its own view of the state" $ do
+        let shared = moveClientToRoom roomId "other" initialState
+        let msgs = snd <$> reducer shared connId (GameAction Update)
+        let updated = TestState {s = "updated", connIds = [connId]}
+        msgs
+          `shouldBe` Right
+            [ ("other", SocketResponse.State (TestView "other" updated)),
+              (connId, SocketResponse.State (TestView connId updated))
+            ]
 
       it "returns any left from room reducer" $ do
         let result = reducer initialState connId (GameAction MakeError)
@@ -171,7 +193,7 @@ spec = do
         let result = reducer initialState connId (InitRoom roomId)
         let expectedState = testInitializer g [connId]
         (getStateInRoom roomId . fst <$> result) `shouldBe` Just <$> expectedState
-        snd <$> result `shouldBe` (\s -> [(connId, SocketResponse.State s)]) <$> expectedState
+        snd <$> result `shouldBe` (\s -> [(connId, SocketResponse.State (TestView connId s))]) <$> expectedState
 
       it "forwards initializer error" $ do
         let result = reducer newServerState connId (InitRoom roomId)

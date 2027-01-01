@@ -8,6 +8,7 @@ const {
   chooseShedding,
   chooseCardToPlay,
 } = require("./strategy");
+const { stateOf, identityAfter, leaksIn } = require("./privacy");
 
 // Override when the app is served elsewhere, e.g. by the backend itself.
 const APP_URL = process.env.APP_URL ?? "http://localhost:3001";
@@ -114,7 +115,33 @@ async function failure(players, expected, actual) {
   );
 }
 
+// Everything any tab has been told that it should not have been, and how many
+// states were looked at, so that we know the check was not vacuous.
+const privacy = { leaks: [], checked: { State: 0, Resumed: 0 } };
+
+// No message may have held another player's cards, and no card may be in two
+// hands at once.
+async function assertNoLeaks(players) {
+  if (privacy.leaks.length > 0) {
+    throw await failure(
+      players,
+      "no bot to be told of another's cards",
+      `these messages did: ${privacy.leaks.slice(0, 5).join("; ")}`
+    );
+  }
+  const views = await Promise.all(players.map((p) => snapshot(p.page)));
+  const held = views.flatMap((view) => view.hand);
+  if (new Set(held).size !== held.length) {
+    throw await failure(
+      players,
+      "each card to be in one hand",
+      "some card is in two"
+    );
+  }
+}
+
 async function assertNoErrors(players) {
+  await assertNoLeaks(players);
   const views = await Promise.all(players.map((p) => snapshot(p.page)));
   const bad = views.findIndex((view) => view.errors.length > 0);
   if (bad >= 0) {
@@ -128,22 +155,38 @@ async function assertNoErrors(players) {
 
 // ---- Server synchronization ----
 
+const parseFrame = (payload) => {
+  try {
+    return JSON.parse(payload);
+  } catch {
+    return null; // Not one of ours (e.g. the dev server's hot reload socket).
+  }
+};
+
+const checkPrivacy = (connId, message) => {
+  if (stateOf(message)) privacy.checked[message.type] += 1;
+  privacy.leaks.push(
+    ...leaksIn(connId, message).map((leak) => `${message.type} sent ${leak}`)
+  );
+};
+
 // Records the game messages a page receives, so that we can wait for the
-// server to answer a move instead of guessing with sleeps.
+// server to answer a move instead of guessing with sleeps. Every message is
+// also checked for cards its receiver may not see.
 function recordMessages(page) {
   const messages = [];
-  page.on("websocket", (socket) =>
+  page.on("websocket", (socket) => {
+    let connId = null;
     socket.on("framereceived", ({ payload }) => {
-      try {
-        const message = JSON.parse(payload);
-        if (["State", "ErrorResponse"].includes(message.type)) {
-          messages.push(message);
-        }
-      } catch {
-        // Not one of ours (e.g. the dev server's hot reload socket).
+      const message = parseFrame(payload);
+      if (!message) return;
+      connId = identityAfter(connId, message);
+      checkPrivacy(connId, message);
+      if (["State", "ErrorResponse"].includes(message.type)) {
+        messages.push(message);
       }
-    })
-  );
+    });
+  });
   return messages;
 }
 
@@ -587,6 +630,13 @@ async function main() {
   const browser = await playwright.chromium.launch({ headless: HEADLESS });
   try {
     const score = await runTest(browser);
+    const { State, Resumed } = privacy.checked;
+    if (State === 0 || Resumed === 0) {
+      throw new TestFailure("no game states were checked for other cards");
+    }
+    console.log(
+      `checked ${State} State and ${Resumed} Resumed messages for other cards`
+    );
     console.log(`PASS: game is over, final score ${score}.`);
   } finally {
     await browser.close();

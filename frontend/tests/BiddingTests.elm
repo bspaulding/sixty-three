@@ -23,6 +23,7 @@ bidding : Maybe ( GamePlayer, Int ) -> List GamePlayer -> GameState
 bidding currentBid passed =
     { playerInControl = PlayerOne
     , hands = Dict.fromList [ ( "PlayerOne", List.repeat 12 (FaceCard Clubs Two) ) ]
+    , handSizes = Dict.fromList [ ( "PlayerOne", 12 ) ]
     , cardsInPlay = Dict.empty
     , trump = Nothing
     , currentBid = currentBid
@@ -80,6 +81,7 @@ readyToPlay state =
     { state
         | trump = Just Hearts
         , hands = Dict.fromList [ ( "PlayerOne", List.repeat 6 (FaceCard Clubs Two) ) ]
+        , handSizes = Dict.fromList [ ( "PlayerOne", 6 ) ]
     }
 
 
