@@ -99,6 +99,7 @@ test-suite sixty-three-test
   main-is: Spec.hs
   other-modules:
       ContractSpec
+      LeaveSpec
       PlayerViewSpec
       ReducerSafeConnsSpec
       ServerSpec

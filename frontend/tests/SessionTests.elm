@@ -116,6 +116,7 @@ snapshot =
             , ( "roomId", E.string "abcd" )
             , ( "playerNamesById", E.object [ ( "conn-1", E.string "Ada" ), ( "conn-2", E.string "Grace" ) ] )
             , ( "state", E.null )
+            , ( "departed", E.list identity [] )
             ]
 
 

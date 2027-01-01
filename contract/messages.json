@@ -197,15 +197,23 @@
             "trick": {"takenBy": "PlayerTwo", "trickPoints": 40},
             "finishedRound": null
           }
-        }
+        },
+        "departed": []
       }
     },
     "resumedBeforeRoom": {
       "type": "Resumed",
-      "payload": {"connId": "conn-1", "roomId": null, "playerNamesById": {"conn-1": "Ada"}, "state": null}
+      "payload": {"connId": "conn-1", "roomId": null, "playerNamesById": {"conn-1": "Ada"}, "state": null, "departed": []}
     },
     "resumeRejected": {"type": "ResumeRejected"},
-    "sessionTakenOver": {"type": "SessionTakenOver"}
+    "sessionTakenOver": {"type": "SessionTakenOver"},
+    "playerLeftRoom": {"type": "PlayerLeftRoom", "connId": "conn-2", "departed": []},
+    "playerLeftGame": {"type": "PlayerLeftRoom", "connId": "conn-2", "departed": [{"connId": "conn-2", "name": "Grace"}]},
+    "resumedInFrozenGame": {
+      "type": "Resumed",
+      "payload": {"connId": "conn-1", "roomId": "abcd", "playerNamesById": {"conn-1": "Ada"}, "state": null, "departed": [{"connId": "conn-2", "name": "Grace"}]}
+    },
+    "leftRoom": {"type": "LeftRoom"}
   },
   "clientRequests": {
     "resume": {"type": "Resume", "payload": {"token": "secret-1", "tabId": "tab-1", "reconnect": true}},
@@ -213,6 +221,7 @@
     "joinRoom": {"type": "JoinRoom", "payload": "abcd"},
     "setPlayerName": {"type": "SetPlayerName", "payload": "Ada"},
     "initRoom": {"type": "InitRoom", "payload": "abcd"},
+    "leaveRoom": {"type": "LeaveRoom", "payload": "abcd"},
     "deal": {"type": "GameAction", "payload": {"type": "Deal", "payload": null}},
     "bidPass": {"type": "GameAction", "payload": {"type": "BidPass", "payload": null}},
     "bid": {"type": "GameAction", "payload": {"type": "Bid", "payload": 25}},

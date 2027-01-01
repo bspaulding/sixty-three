@@ -19,14 +19,34 @@ data SocketResponse a
   | Resumed (Snapshot a)
   | ResumeRejected
   | SessionTakenOver
+  | -- | Someone is no longer in the room. `departed` is everyone who has given
+    -- up a seat in its game, which is frozen if there is anyone.
+    PlayerLeftRoom {connId :: String, departed :: [Departure]}
+  | -- | The receiver is out of the room it asked to leave.
+    LeftRoom
   deriving (Eq, Generic, Show)
+
+-- | A player who gave up their seat, by the name they had then.
+data Departure = Departure
+  { departureConnId :: String,
+    departureName :: String
+  }
+  deriving (Eq, Show)
+
+instance ToJSON Departure where
+  toJSON departure =
+    object
+      [ "connId" .= departureConnId departure,
+        "name" .= departureName departure
+      ]
 
 -- | Everything a page needs to redraw its screen after rejoining.
 data Snapshot a = Snapshot
   { snapshotConnId :: String,
     snapshotRoomId :: Maybe String,
     snapshotPlayerNames :: Map.Map String String,
-    snapshotState :: Maybe a
+    snapshotState :: Maybe a,
+    snapshotDeparted :: [Departure]
   }
   deriving (Eq, Show)
 
@@ -36,7 +56,8 @@ instance ToJSON a => ToJSON (Snapshot a) where
       [ "connId" .= snapshotConnId snapshot,
         "roomId" .= snapshotRoomId snapshot,
         "playerNamesById" .= snapshotPlayerNames snapshot,
-        "state" .= snapshotState snapshot
+        "state" .= snapshotState snapshot,
+        "departed" .= snapshotDeparted snapshot
       ]
 
 socketResponseToJSONOptions :: Options

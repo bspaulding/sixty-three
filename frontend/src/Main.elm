@@ -65,6 +65,9 @@ type alias Model =
     , debugMode : Bool
     , modals : Dict.Dict String Bool
     , session : Session
+
+    -- Who has given up a seat in this room's game, which is frozen if anyone.
+    , departed : List WSMessage.Departure
     }
 
 
@@ -82,6 +85,7 @@ defaultInitState =
     , debugMode = False
     , modals = Dict.empty
     , session = Session.connected
+    , departed = []
     }
 
 
@@ -129,6 +133,7 @@ midGameInitState =
             }
     , debugMode = True
     , session = Session.connected
+    , departed = []
     }
 
 
@@ -162,6 +167,7 @@ type Msg
     | PassSelected
     | ToggleModal Modal
     | SocketClosed
+    | LeaveRoom
 
 
 {-| Something `update` wants done outside the app. Commands cannot be inspected,
@@ -201,6 +207,16 @@ step msg model =
     case msg of
         NoOp ->
             ( model, [] )
+
+        LeaveRoom ->
+            case model.roomId of
+                Just roomId ->
+                    ( { model | modals = Dict.remove (Modal.id LeaveGameModal) model.modals }
+                    , [ Request (WSMessage.LeaveRoomRequest roomId) ]
+                    )
+
+                Nothing ->
+                    ( model, [] )
 
         SocketClosed ->
             ( { model | session = Session.socketClosed model.session }, [] )
@@ -367,10 +383,10 @@ handleWsMessage model wsMsg =
             ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, [] )
 
         WSMessage.JoinedRoomResponse roomId playerNamesById ->
-            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, lastErrorMsg = Nothing }, [] )
+            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, departed = [], lastErrorMsg = Nothing }, [] )
 
         WSMessage.CreateRoomResponse roomId ->
-            ( { model | roomId = Just roomId , lastErrorMsg = Nothing}, [] )
+            ( { model | roomId = Just roomId, departed = [], lastErrorMsg = Nothing }, [] )
 
         WSMessage.State gameState ->
             ( { model | gameState = Just gameState, lastErrorMsg = Nothing }, [] )
@@ -388,6 +404,12 @@ handleWsMessage model wsMsg =
             -- Nothing on screen survives, but the socket keeps its new id.
             withSession { defaultInitState | connId = model.connId }
                 (Session.rejected model.session)
+
+        WSMessage.PlayerLeftRoom connId departed ->
+            ( { model | playersById = Dict.remove connId model.playersById, departed = departed }, [] )
+
+        WSMessage.LeftRoom ->
+            ( outOfRoom model, [] )
 
         WSMessage.SessionTakenOver ->
             withSession model (Session.takenOver model.session)
@@ -418,9 +440,23 @@ restore snapshot model =
         , roomId = snapshot.roomId
         , playersById = playersFromNames snapshot.playerNamesById
         , gameState = snapshot.state
+        , departed = snapshot.departed
         , selectedCards = Set.empty
         , lastErrorMsg = Nothing
         , session = Session.resumed model.session
+    }
+
+
+{-| Nothing of the room survives leaving it. Only who the player is does.
+-}
+outOfRoom : Model -> Model
+outOfRoom model =
+    { defaultInitState
+        | connId = model.connId
+        , playersById = Dict.filter (\connId _ -> Just connId == model.connId) model.playersById
+        , decodingErrors = model.decodingErrors
+        , debugMode = model.debugMode
+        , session = model.session
     }
 
 
@@ -609,15 +645,10 @@ gameView model player state =
 
 gameOverView : Model -> GamePlayer -> Team -> GameState.GameState -> Html Msg
 gameOverView model player winner state =
-    let
-        ( first, second ) =
-            Team.seats winner
-    in
     div []
         [ scoreView state
         , text "Game is Over!"
-        , div [ class "winning-team" ]
-            [ text (playerName model first ++ " and " ++ playerName model second ++ " win!") ]
+        , winnerView model winner
         , case state.summary.finishedRound of
             Just finished ->
                 div []
@@ -628,6 +659,93 @@ gameOverView model player winner state =
             Nothing ->
                 text ""
         ]
+
+
+winnerView : Model -> Team -> Html msg
+winnerView model winner =
+    let
+        ( first, second ) =
+            Team.seats winner
+    in
+    div [ class "winning-team" ]
+        [ text (playerName model first ++ " and " ++ playerName model second ++ " win!") ]
+
+
+{-| A game that someone has left: how it stood, and nothing left to do in it.
+-}
+frozenView : Model -> Html msg
+frozenView model =
+    div [ class "game-frozen" ]
+        [ div []
+            [ text (listed (List.map .name model.departed) ++ " left the game, so it cannot continue.") ]
+        , div [] [ text "Leave the game to start or join another." ]
+        , case model.gameState of
+            Just state ->
+                div []
+                    [ scoreView state
+                    , case state.summary.winner of
+                        Just winner ->
+                            winnerView (withDeparted model) winner
+
+                        Nothing ->
+                            text ""
+                    ]
+
+            Nothing ->
+                text ""
+        ]
+
+
+{-| The names of those who have left are still needed to describe their game.
+-}
+withDeparted : Model -> Model
+withDeparted model =
+    { model
+        | playersById =
+            List.foldl
+                (\gone -> Dict.insert gone.connId (Player gone.connId gone.name))
+                model.playersById
+                model.departed
+    }
+
+
+leaveView : Model -> Html Msg
+leaveView model =
+    div []
+        [ button [ id "leave-game", onClick (ToggleModal LeaveGameModal) ] [ text "Leave game" ]
+        , modal (isModalOpen LeaveGameModal model) (ToggleModal LeaveGameModal) [ confirmLeaveView model ]
+        ]
+
+
+confirmLeaveView : Model -> Html Msg
+confirmLeaveView model =
+    div [ class "confirm-leave" ]
+        [ p [] [ text "Leave this game?" ]
+        , if isInLiveGame model then
+            p [] [ text "The others will not be able to go on with this game." ]
+
+          else
+            text ""
+        , button [ id "confirm-leave", onClick LeaveRoom ] [ text "Yes, leave" ]
+        , button [ id "cancel-leave", onClick (ToggleModal LeaveGameModal) ] [ text "Stay" ]
+        ]
+
+
+{-| Whether leaving would stop a game that others are still playing.
+-}
+isInLiveGame : Model -> Bool
+isInLiveGame model =
+    case ( model.connId, model.gameState ) of
+        ( Just connId, Just state ) ->
+            Dict.member connId state.playersByConnId && List.isEmpty model.departed
+
+        _ ->
+            False
+
+
+isModalOpen : Modal -> Model -> Bool
+isModalOpen which model =
+    Maybe.withDefault False (Dict.get (Modal.id which) model.modals)
 
 
 roundOverView : Model -> GamePlayer -> Summary.FinishedRound -> GameState.GameState -> Html Msg
@@ -757,11 +875,7 @@ roundView model player state =
                                         div [] [ text ("waiting for " ++ playerName model state.playerInControl ++ " to play a card.") ]
                                     , div [ class "winning-player" ] [ finishedTrickView model state ]
                                     , cardsInPlayView player cardsInPlay
-                                    , if Maybe.withDefault False <| Dict.get (Modal.id CardRanksModal) model.modals then
-                                        modal True (ToggleModal CardRanksModal) [ cardRanksView ]
-
-                                      else
-                                        div [] []
+                                    , modal (isModalOpen CardRanksModal model) (ToggleModal CardRanksModal) [ cardRanksView ]
                                     , button [ onClick (ToggleModal CardRanksModal) ] [ text "Show Card Values" ]
                                     ]
 
@@ -977,18 +1091,30 @@ roomView : WSMessage.RoomId -> Model -> Html Msg
 roomView roomId model =
     div []
         [ div [] [ roomDescription roomId model ]
-        , case ( model.connId, model.gameState ) of
-            ( Just connId, Just state ) ->
-                case Dict.get connId state.playersByConnId of
-                    Just player ->
-                        gameView model player state
+        , leaveView model
+        , if List.isEmpty model.departed then
+            seatView model
 
-                    Nothing ->
-                        div [] [ text "This game has already started, so there is no seat for you." ]
-
-            _ ->
-                div [] [ button [ id "start-game", onClick StartGame ] [ text "Start Game" ] ]
+          else
+            frozenView model
         ]
+
+
+{-| What the player can see and do in a room whose game, if any, is going on.
+-}
+seatView : Model -> Html Msg
+seatView model =
+    case ( model.connId, model.gameState ) of
+        ( Just connId, Just state ) ->
+            case Dict.get connId state.playersByConnId of
+                Just player ->
+                    gameView model player state
+
+                Nothing ->
+                    div [] [ text "This game has already started, so there is no seat for you." ]
+
+        _ ->
+            div [] [ button [ id "start-game", onClick StartGame ] [ text "Start Game" ] ]
 
 
 roomDescription : String -> Model -> Html msg
@@ -1003,26 +1129,8 @@ roomDescription roomId model =
                 |> List.map .name
                 |> List.sort
 
-        lastName =
-            List.reverse namesL |> List.head |> Maybe.withDefault "Oops"
-
-        lenNames =
-            List.length namesL
-
         names =
-            if lenNames > 1 then
-                String.join ", " (List.take (lenNames - 1) namesL)
-                    ++ (if lenNames == 2 then
-                            ""
-
-                        else
-                            ","
-                       )
-                    ++ " and "
-                    ++ lastName
-
-            else
-                String.join ", " namesL
+            listed namesL
 
         suffix =
             if Dict.size model.playersById == 1 then
@@ -1032,6 +1140,22 @@ roomDescription roomId model =
                 " with " ++ names
     in
     span [] (prefix ++ [ text suffix ])
+
+
+
+{-| Names as a phrase: "a", "a and b" or "a, b, and c".
+-}
+listed : List String -> String
+listed items =
+    case List.reverse items of
+        last :: second :: [] ->
+            second ++ " and " ++ last
+
+        last :: first :: rest ->
+            String.join ", " (List.reverse (first :: rest)) ++ ", and " ++ last
+
+        _ ->
+            String.concat items
 
 
 

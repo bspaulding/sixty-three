@@ -1,7 +1,7 @@
 module ServerState where
 
 import Data.Char (toLower)
-import Data.List (find)
+import Data.List (find, intercalate)
 import qualified Data.Map as Map
 import qualified Data.Maybe as Maybe
 import qualified Data.Set as Set
@@ -27,7 +27,10 @@ data Game state action view = Game
   { gameReducer :: state -> ConnId -> action -> Either String state,
     gameInitializer :: StdGen -> [ConnId] -> Either String state,
     -- | What one connection may be told of the state.
-    gameView :: ConnId -> state -> view
+    gameView :: ConnId -> state -> view,
+    -- | Whether the connection plays in the game, rather than only being in
+    -- its room.
+    gameHasSeat :: ConnId -> state -> Bool
   }
 
 -- | A socket. The connection type is a parameter so that tests can use () in
@@ -48,6 +51,8 @@ data ServerState a = ServerState
     lobby :: [ConnId],
     names :: Map.Map ConnId String,
     stateByRoom :: Map.Map RoomId a,
+    -- | Who gave up a seat in each game that is frozen for it.
+    departures :: Map.Map RoomId [SocketResponse.Departure],
     sessions :: Map.Map Token Session,
     -- | Connections with no socket, which keep their place until resumed.
     away :: Set.Set ConnId
@@ -77,6 +82,7 @@ newServerState =
       names = Map.empty,
       roomIdByConnId = Map.empty,
       stateByRoom = Map.empty,
+      departures = Map.empty,
       sessions = Map.empty,
       away = Set.empty
     }
@@ -159,7 +165,8 @@ snapshot view connId s =
       SocketResponse.snapshotRoomId = room,
       SocketResponse.snapshotPlayerNames =
         maybe ownName (`getRoomPlayerNames` s) room,
-      SocketResponse.snapshotState = view connId <$> (room >>= (`getStateInRoom` s))
+      SocketResponse.snapshotState = view connId <$> (room >>= (`getStateInRoom` s)),
+      SocketResponse.snapshotDeparted = maybe [] (`getDepartures` s) room
     }
   where
     room = getRoomId connId s
@@ -280,7 +287,9 @@ serverStateReducer game g s connId r =
        in Right (nextState, msgs)
     JoinRoom roomId_ ->
       let roomId = map toLower roomId_
-       in if Map.member roomId (rooms s)
+       in if isFrozen roomId s
+            then Left $ "The game in room '" ++ roomId ++ "' has ended because a player left."
+            else if Map.member roomId (rooms s)
             then
               let nextState = moveClientToRoom roomId connId s
                   msg = SocketResponse.PlayerJoinedRoom connId (playerName connId nextState)
@@ -309,12 +318,18 @@ serverStateReducer game g s connId r =
             let nextServerState = setStateInRoom roomId roomState s
              in (nextServerState, broadcastState (gameView game) roomState roomId nextServerState)
        in canInitRoom roomId connId s >> (start <$> gameInitializer game g present)
+    LeaveRoom roomId_ ->
+      let roomId = map toLower roomId_
+       in if getRoomId connId s == Just roomId
+            then Right (leaveRoom (gameHasSeat game) connId roomId s)
+            else Left "You are not in that room."
     GameAction a ->
       case getRoomId connId s of
         Nothing -> Left "You are not in a room!"
         Just roomId ->
           case getStateInRoom roomId s of
             Nothing -> Left "Room not initialized!"
+            Just _ | isFrozen roomId s -> Left (frozenMessage (getDepartures roomId s))
             Just roomState ->
               case gameReducer game roomState connId a of
                 Right nextState ->
@@ -324,6 +339,49 @@ serverStateReducer game g s connId r =
                 Left err -> Left err
     -- Resuming changes which socket a connection has, so see `resumeSession`.
     Resume _ -> Left "Cannot resume here."
+
+getDepartures :: RoomId -> ServerState a -> [SocketResponse.Departure]
+getDepartures roomId s = Map.findWithDefault [] roomId (departures s)
+
+-- | A game that someone has given up their seat in can go no further.
+isFrozen :: RoomId -> ServerState a -> Bool
+isFrozen roomId s = Map.member roomId (departures s)
+
+frozenMessage :: [SocketResponse.Departure] -> String
+frozenMessage gone =
+  listed (map SocketResponse.departureName gone) ++ " left the game, so it cannot continue."
+  where
+    listed [] = "Someone"
+    listed [only] = only
+    listed many = intercalate ", " (init many) ++ " and " ++ last many
+
+-- | Takes a connection out of its room for good, keeping its name. Only a
+-- player of a game under way freezes it.
+leaveRoom :: (ConnId -> a -> Bool) -> ConnId -> RoomId -> ServerState a -> (ServerState a, [(ConnId, SocketResponse.SocketResponse view)])
+leaveRoom hasSeat connId roomId s = (remaining, (connId, SocketResponse.LeftRoom) : told)
+  where
+    seated = maybe False (hasSeat connId) (getStateInRoom roomId s)
+    recorded = if seated then recordDeparture connId roomId s else s
+    remaining = discardIfAbandoned roomId (addToLobby connId (removeFromRooms connId recorded))
+    told = broadcast (SocketResponse.PlayerLeftRoom connId (getDepartures roomId remaining)) roomId remaining
+
+recordDeparture :: ConnId -> RoomId -> ServerState a -> ServerState a
+recordDeparture connId roomId s =
+  s {departures = Map.insertWith (flip (++)) roomId [departure] (departures s)}
+  where
+    departure = SocketResponse.Departure connId (playerName connId s)
+
+-- | A frozen game that nobody is in any more, not even someone away, can never
+-- be seen again.
+discardIfAbandoned :: RoomId -> ServerState a -> ServerState a
+discardIfAbandoned roomId s
+  | isFrozen roomId s && null (getRoomConnIds roomId s) =
+      s
+        { rooms = Map.delete roomId (rooms s),
+          stateByRoom = Map.delete roomId (stateByRoom s),
+          departures = Map.delete roomId (departures s)
+        }
+  | otherwise = s
 
 broadcast :: SocketResponse.SocketResponse view -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
 broadcast msg roomId nextState =
