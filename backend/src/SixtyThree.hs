@@ -4,6 +4,7 @@
 module SixtyThree where
 
 import Card
+import Confirmations
 import qualified Data.List as List
 import qualified Data.Map as Map
 import qualified Data.Set as Set
@@ -134,29 +135,46 @@ nextBidder passed player =
   where
     clockwise = take (length players) $ drop 1 $ List.iterate enumNext player
 
+-- Scores the round once the last card has been played. Its cards stay where they
+-- are, for everyone to see, until `startNextRound`.
 maybeFinishRound :: GameState -> GameState
 maybeFinishRound state =
   if null allHands
-    then -- TODO: move bid and tricks to previousRounds, reset game for next round
-    case (currentBid state, trump state) of
+    then case (currentBid state, trump state) of
       (Just bid, Just t) ->
-        let
-          resetState = initialGameState
-            { previousRounds = (bid, scoreTricks t (tricks state)) : previousRounds state,
-              -- TODO: maybe a resetRound function here
-              dealer = enumNext (dealer state),
-              playerInControl = enumNext (enumNext (dealer state)),
-              playersByConnId = playersByConnId state,
-              g = g state
-            }
-        in if getGameOver resetState
-            then resetState
-            else reducer resetState (getDealer resetState, Deal)
+        state
+          { previousRounds = (bid, scoreTricks t (tricks state)) : previousRounds state,
+            roundOver = Just noConfirmations
+          }
       -- TODO this should really be an error or something
       _ -> state
     else state
   where
     allHands = concatMap (`getHand` state) players
+
+-- Clears away the finished round and deals the next one, keeping the scores.
+startNextRound :: GameState -> GameState
+startNextRound state =
+  dealRound
+    initialGameState
+      { previousRounds = previousRounds state,
+        dealer = nextDealer,
+        playerInControl = enumNext nextDealer,
+        playersByConnId = playersByConnId state,
+        g = g state
+      }
+  where
+    nextDealer = enumNext (dealer state)
+
+-- The only move between rounds. The last player to confirm brings the next hand.
+reduceRoundOver :: Confirmations -> GameState -> (Player, GameAction) -> Either String GameState
+reduceRoundOver confirmations state (player, Confirm) =
+  Right $
+    maybe
+      (startNextRound state)
+      (\waiting -> state {roundOver = Just waiting})
+      (confirm player confirmations)
+reduceRoundOver _ _ _ = Left "Waiting for everyone to confirm the end of the round."
 
 initializer :: StdGen -> [String] -> Either String GameState
 initializer gen connIds
@@ -198,6 +216,9 @@ dealRound state =
 reducerSafe :: GameState -> (Player, GameAction) -> Either String GameState
 reducerSafe state (player, action)
   | getGameOver state = Right state
+  | Just confirmations <- roundOver state = reduceRoundOver confirmations state (player, action)
+  -- A late or repeated confirmation, after the next hand is out.
+  | action == Confirm = Right state
   | dealer state == player && action == Deal =
     if isRoundUnderWay state
       then Left "Cards have already been dealt this round."

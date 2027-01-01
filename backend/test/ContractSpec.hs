@@ -6,6 +6,7 @@
 module ContractSpec (spec) where
 
 import Card
+import Confirmations
 import Data.Aeson
 import Data.Foldable (for_)
 import qualified Data.Map as Map
@@ -63,6 +64,7 @@ expectedMessages =
       ("stateNewGame", State (viewFor "conn-1" initialGameState)),
       ("stateMidRound", State (viewFor "conn-2" midRoundState)),
       ("stateTrickTaken", State (viewFor "conn-1" trickTakenState)),
+      ("stateRoundOver", State (viewFor "conn-1" roundOverState)),
       ("stateGameWon", State (viewFor "conn-1" gameWonState)),
       ("sessionToken", SessionToken (Token "secret-1")),
       ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just (viewFor "conn-1" trickTakenState)))),
@@ -74,9 +76,19 @@ expectedMessages =
 -- | Both teams passed 200 in the same round, teams two/four by more.
 gameWonState :: GameState
 gameWonState =
-  initialGameState
-    { previousRounds =
+  trickTakenState
+    { roundOver = Just noConfirmations,
+      previousRounds =
         [((PlayerOne, 25), Map.fromList [(PlayerOne, 205), (PlayerTwo, 210)])]
+    }
+
+-- | The last card of a round has been played and PlayerTwo has confirmed.
+roundOverState :: GameState
+roundOverState =
+  trickTakenState
+    { roundOver = confirm PlayerTwo noConfirmations,
+      previousRounds =
+        [((PlayerTwo, 30), Map.fromList [(PlayerOne, 23), (PlayerTwo, 40)])]
     }
 
 midRoundState :: GameState
@@ -104,6 +116,7 @@ midRoundState =
             Map.fromList [(PlayerOne, 20), (PlayerTwo, 5), (PlayerThree, 7), (PlayerFour, 0)]
           )
         ],
+      roundOver = Nothing,
       playersByConnId =
         Map.fromList
           [("conn-1", PlayerOne), ("conn-2", PlayerTwo), ("conn-3", PlayerThree), ("conn-4", PlayerFour)],
@@ -144,5 +157,6 @@ expectedRequests =
       ("pickTrumpClubs", GameAction (PickTrump Clubs)),
       ("pickTrumpSpades", GameAction (PickTrump Spades)),
       ("discard", GameAction (Discard (Joker : map (FaceCard Hearts) [Two ..]))),
-      ("passCards", GameAction (PassCards [FaceCard Clubs King, Joker]))
+      ("passCards", GameAction (PassCards [FaceCard Clubs King, Joker])),
+      ("confirm", GameAction Confirm)
     ]
