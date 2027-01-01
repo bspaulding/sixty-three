@@ -283,6 +283,10 @@ outsideRoom connId s = maybe (Right ()) (Left . inRoomMessage) (getRoomId connId
   where
     inRoomMessage roomId = "You are already in room '" ++ roomId ++ "'. Leave it first."
 
+isAloneBeforeGame :: ConnId -> RoomId -> ServerState a -> Bool
+isAloneBeforeGame connId roomId s =
+  getRoomConnIds roomId s == [connId] && Maybe.isNothing (getStateInRoom roomId s)
+
 gameEndedMessage :: RoomId -> String
 gameEndedMessage roomId = "The game in room '" ++ roomId ++ "' has ended because a player left."
 
@@ -297,10 +301,17 @@ serverStateReducer :: Game a action view -> StdGen -> ServerState a -> ConnId ->
 serverStateReducer game g s connId r =
   case r of
     CreateRoom ->
-      let roomId = fst $ makeUnusedRoomId (`isRoomIdTaken` s) g
-          nextState = moveClientToRoom roomId connId s
-          msgs = [(connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId nextState))]
-       in outsideRoom connId s >> Right (nextState, msgs)
+      let createNew =
+            let roomId = fst $ makeUnusedRoomId (`isRoomIdTaken` s) g
+                nextState = moveClientToRoom roomId connId s
+                msgs = [(connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId nextState))]
+             in Right (nextState, msgs)
+       in case getRoomId connId s of
+            -- A double click on Create asks again before anyone else can have
+            -- arrived, so it is answered with the room already made.
+            Just roomId
+              | isAloneBeforeGame connId roomId s -> Right (s, welcome (gameView game) connId roomId s)
+            _ -> outsideRoom connId s >> createNew
     JoinRoom roomId_ ->
       let roomId = map toLower roomId_
           joinNew

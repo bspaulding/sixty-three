@@ -156,7 +156,10 @@ spec = do
         result `shouldBe` Left "No room with id 'lcbg' exists."
 
     describe "someone already in a room" $ do
-      let inRoom = moveClientToRoom "wxyz" connId (moveClientToRoom "lcbg" "creator" newServerState)
+      let inRoom =
+            moveClientToRoom "wxyz" connId
+              . moveClientToRoom "wxyz" "friend"
+              $ moveClientToRoom "lcbg" "creator" newServerState
       let refused = Left "You are already in room 'wxyz'. Leave it first."
 
       it "cannot create another" $
@@ -167,6 +170,18 @@ spec = do
 
       it "is told they are in a room before being told another does not exist" $
         reducer inRoom connId (SocketRequest.JoinRoom "nope") `shouldBe` refused
+
+      -- A double-clicked Create sends the same request twice.
+      let alone = moveClientToRoom "wxyz" connId newServerState
+      let createAgain initialState = reducer initialState connId SocketRequest.CreateRoom
+
+      it "is answered again on creating while alone in a room with no game" $
+        createAgain alone
+          `shouldBe` Right (alone, [(connId, SocketResponse.JoinedRoom "wxyz" (Map.fromList [(connId, "Unknown")]))])
+
+      it "cannot create another once their room has a game, even alone" $ do
+        let playing = setStateInRoom "wxyz" (TestState "updated" [connId]) alone
+        createAgain playing `shouldBe` refused
 
       -- A double-clicked Join sends the same request twice.
       let both = moveClientToRoom "lcbg" connId (moveClientToRoom "lcbg" "creator" newServerState)
