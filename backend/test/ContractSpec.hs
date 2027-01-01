@@ -59,7 +59,8 @@ expectedMessages =
       ("playerJoinedRoom", PlayerJoinedRoom "conn-2" "Grace"),
       ("playerNameChanged", PlayerNameChanged "conn-1" "Ada"),
       ("stateNewGame", State initialGameState),
-      ("stateMidRound", State midRoundState)
+      ("stateMidRound", State midRoundState),
+      ("stateTrickTaken", State trickTakenState)
     ]
 
 midRoundState :: GameState
@@ -91,6 +92,22 @@ midRoundState =
         Map.fromList
           [("conn-1", PlayerOne), ("conn-2", PlayerTwo), ("conn-3", PlayerThree), ("conn-4", PlayerFour)],
       g = mkStdGen 0
+    }
+
+trickTakenState :: GameState
+trickTakenState =
+  initialGameState
+    { currentBid = Just (PlayerTwo, 30),
+      tricks =
+        [ Map.fromList
+            [ (PlayerOne, FaceCard Hearts Ace),
+              (PlayerTwo, FaceCard Spades King),
+              (PlayerThree, FaceCard Hearts Two),
+              (PlayerFour, Joker)
+            ]
+        ],
+      playerInControl = PlayerTwo,
+      trump = Just Spades
     }
 
 expectedRequests :: Map.Map String (SocketRequest GameAction)

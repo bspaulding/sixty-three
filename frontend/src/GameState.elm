@@ -1,13 +1,14 @@
 module GameState exposing (..)
 
-import Card exposing (Card(..))
-import Dict exposing (Dict)
-import GamePlayer exposing (GamePlayer(..))
+import Card
+import Dict
+import GamePlayer exposing (GamePlayer)
 import HaskellMapDecoder exposing (haskellMap)
 import Json.Decode as D
 import Json.Decode.Pipeline as DP
 import Round exposing (Round)
 import Suit exposing (Suit)
+import Summary exposing (Summary)
 
 
 type alias GameState =
@@ -20,6 +21,7 @@ type alias GameState =
     , bidPassed : Dict.Dict String Bool
     , tricks : List (Dict.Dict String Card.Card)
     , previousRounds : List Round
+    , summary : Summary
     }
 
 
@@ -35,6 +37,7 @@ decode =
         |> DP.required "bidPassed" (haskellMap D.string D.bool)
         |> DP.required "tricks" (D.list (haskellMap D.string Card.cardDecoder))
         |> DP.required "previousRounds" (D.list Round.decode)
+        |> DP.required "summary" Summary.decode
 
 
 {-| Mirrors the backend's `getBiddingComplete`: a double 63 cannot be outbid,
@@ -66,96 +69,3 @@ allPlayersDiscarded game =
 trumpSelected : GameState -> Bool
 trumpSelected game =
     game.trump /= Nothing
-
-
-getGameOver : GameState -> Bool
-getGameOver state =
-    let
-        ( teamOddScore, teamEvenScore ) =
-            getTotalScore state
-    in
-    teamOddScore >= 200 || teamEvenScore >= 200
-
-
-getTotalScore : GameState -> ( Int, Int )
-getTotalScore state =
-    calcTotalScore state.previousRounds
-
-
-calcTotalScore : List Round -> ( Int, Int )
-calcTotalScore rounds =
-    let
-        roundScores =
-            List.map calcRoundScore rounds
-
-        addTuples ( a1, b1 ) ( a2, b2 ) =
-            ( a1 + a2, b1 + b2 )
-
-        ( teamOdd, teamEven ) =
-            List.foldl addTuples ( 0, 0 ) roundScores
-    in
-    ( teamOdd, teamEven )
-
-
-calcRoundScore : Round -> ( Int, Int )
-calcRoundScore ( ( bidder, bid ), scoresList ) =
-    let
-        scores =
-            Dict.fromList scoresList
-
-        playerOne =
-            Maybe.withDefault 0 <| Dict.get "PlayerOne" scores
-
-        playerTwo =
-            Maybe.withDefault 0 <| Dict.get "PlayerTwo" scores
-
-        playerThree =
-            Maybe.withDefault 0 <| Dict.get "PlayerThree" scores
-
-        playerFour =
-            Maybe.withDefault 0 <| Dict.get "PlayerFour" scores
-
-        teamOdd1 =
-            playerOne + playerThree
-
-        teamOdd =
-            if (bidder == PlayerOne || bidder == PlayerThree) && teamOdd1 < bid then
-                -1 * bid
-
-            else
-                teamOdd1
-
-        teamEven1 =
-            playerTwo + playerFour
-
-        teamEven =
-            if (bidder == PlayerTwo || bidder == PlayerFour) && teamEven1 < bid then
-                -1 * bid
-
-            else
-                teamEven1
-    in
-    ( teamOdd, teamEven )
-
-
-scoreTrick : Suit -> Dict String Card -> ( GamePlayer, Int )
-scoreTrick trumpSuit trick =
-    let
-        scores =
-            List.map (Card.score trumpSuit) <| Dict.values trick
-
-        totalScore =
-            List.foldl (+) 0 scores
-
-        sortedCards =
-            List.sortWith (\( _, a ) ( _, b ) -> Card.compare trumpSuit b a) (Dict.toList trick)
-
-        winner =
-            sortedCards
-                |> List.head
-                |> Maybe.withDefault ( "OOPS", Joker )
-                |> Tuple.first
-                |> GamePlayer.fromString
-                |> Maybe.withDefault PlayerOne
-    in
-    ( winner, totalScore )

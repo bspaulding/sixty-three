@@ -30,6 +30,7 @@ bidding currentBid passed =
     , bidPassed = passes passed
     , tricks = []
     , previousRounds = []
+    , summary = { teamScores = ( 0, 0 ), gameOver = False, trick = Nothing }
     }
 
 

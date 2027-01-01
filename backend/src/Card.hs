@@ -41,3 +41,27 @@ data Card = FaceCard Suit Face | Joker
 
 instance ToJSON Card where
 instance FromJSON Card where
+
+oppositeTrump :: Suit -> Suit
+oppositeTrump s =
+  case s of
+    Hearts -> Diamonds
+    Diamonds -> Hearts
+    Spades -> Clubs
+    Clubs -> Spades
+
+cardScore :: Suit -> Card -> Integer
+cardScore trumpSuit card =
+  case card of
+    FaceCard suit face ->
+      case (suit == trumpSuit, suit == oppositeTrump trumpSuit, face) of
+        (True, False, Ace) -> 1
+        (True, False, King) -> 25
+        (True, False, Jack) -> 1
+        (True, False, Ten) -> 1
+        (True, False, Nine) -> 9
+        (True, False, Five) -> 5
+        (False, True, Five) -> 5
+        (True, False, Two) -> 1
+        _ -> 0
+    Joker -> 15
