@@ -37,6 +37,7 @@ library
       SixtyThree
       SocketRequest
       SocketResponse
+      Token
       Types
       Util
   other-modules:
@@ -49,6 +50,7 @@ library
     , base >=4.17 && <10
     , bytestring
     , containers
+    , entropy
     , http-types
     , random
     , rio >=0.1.12.0
@@ -74,6 +76,7 @@ executable sixty-three-exe
     , base >=4.17 && <10
     , bytestring
     , containers
+    , entropy
     , http-types
     , optparse-simple
     , random
@@ -97,6 +100,7 @@ test-suite sixty-three-test
       ReducerSafeConnsSpec
       ServerSpec
       ServerStateSpec
+      SessionSpec
       ShuffleSpec
       SixtyThreeSpec
       SocketRequestSpec
@@ -112,6 +116,7 @@ test-suite sixty-three-test
     , base >=4.17 && <10
     , bytestring
     , containers
+    , entropy
     , hspec
     , http-types
     , random

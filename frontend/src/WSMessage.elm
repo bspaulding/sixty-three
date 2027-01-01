@@ -26,6 +26,42 @@ type WSMessage
     | JoinedRoomResponse RoomId (Dict.Dict ConnId String)
     | PlayerNameChanged ConnId String
     | State GameState.GameState
+    | SessionToken Token
+    | Resumed Snapshot
+    | ResumeRejected
+    | SessionTakenOver
+
+
+{-| The secret that lets this browser take its seat back.
+-}
+type alias Token =
+    String
+
+
+{-| Everything needed to redraw the screen after rejoining.
+-}
+type alias Snapshot =
+    { connId : ConnId
+    , roomId : Maybe RoomId
+    , playerNamesById : Dict.Dict ConnId String
+    , state : Maybe GameState.GameState
+    }
+
+
+type alias Resume =
+    { token : Token
+    , tabId : String
+    , reconnect : Bool
+    }
+
+
+snapshotDecoder : D.Decoder Snapshot
+snapshotDecoder =
+    D.map4 Snapshot
+        (D.field "connId" D.string)
+        (D.field "roomId" (D.nullable D.string))
+        (D.field "playerNamesById" (D.dict D.string))
+        (D.field "state" (D.nullable GameState.decode))
 
 
 
@@ -64,6 +100,18 @@ wsMessageDecoder type_ =
         "State" ->
             D.map State (D.field "payload" GameState.decode)
 
+        "SessionToken" ->
+            D.map SessionToken (D.field "payload" D.string)
+
+        "Resumed" ->
+            D.map Resumed (D.field "payload" snapshotDecoder)
+
+        "ResumeRejected" ->
+            D.succeed ResumeRejected
+
+        "SessionTakenOver" ->
+            D.succeed SessionTakenOver
+
         _ ->
             D.fail <| "Unknown message type '" ++ type_ ++ "'"
 
@@ -74,6 +122,7 @@ type Request
     | SetPlayerNameRequest String
     | InitRoomRequest RoomId
     | GameActionRequest GameAction
+    | ResumeRequest Resume
 
 
 encodeRequest : Request -> E.Value
@@ -93,6 +142,18 @@ encodeRequest request =
 
         GameActionRequest action ->
             tagged "GameAction" (GameAction.encode action)
+
+        ResumeRequest resume_ ->
+            tagged "Resume" (encodeResume resume_)
+
+
+encodeResume : Resume -> E.Value
+encodeResume resume_ =
+    E.object
+        [ ( "token", E.string resume_.token )
+        , ( "tabId", E.string resume_.tabId )
+        , ( "reconnect", E.bool resume_.reconnect )
+        ]
 
 
 tagged : String -> E.Value -> E.Value
@@ -123,6 +184,11 @@ setPlayerName =
 initRoom : RoomId -> Cmd msg
 initRoom =
     InitRoomRequest >> sendRequest
+
+
+sendResume : Resume -> Cmd msg
+sendResume =
+    ResumeRequest >> sendRequest
 
 
 sendGameAction : GameAction -> Cmd msg

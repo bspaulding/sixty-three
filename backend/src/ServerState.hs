@@ -1,28 +1,48 @@
 module ServerState where
 
 import Data.Char (toLower)
+import Data.List (find)
 import qualified Data.Map as Map
 import qualified Data.Maybe as Maybe
+import qualified Data.Set as Set
 import qualified Network.WebSockets as WS
 import SocketRequest
 import qualified SocketResponse
 import System.Random
+import Token
 import Util
 
 type RoomId = String
 
 type ConnId = String
 
--- | The connection type is a parameter so that tests can use () in place of a
--- real websocket.
-type Client conn = (ConnId, conn)
+-- | Identifies one socket for as long as it is open. It is the connection id the
+-- socket was first given, which differs from its current one after resuming.
+type SocketId = String
+
+type TabId = String
+
+-- | A socket. The connection type is a parameter so that tests can use () in
+-- place of a real websocket.
+type Client conn = (SocketId, conn)
+
+-- | What a token gives access to.
+data Session = Session
+  { sessionConnId :: ConnId,
+    -- | The page that last resumed the session, if any has.
+    sessionTab :: Maybe TabId
+  }
+  deriving (Eq, Show)
 
 data ServerState a = ServerState
   { rooms :: Map.Map RoomId [ConnId],
     roomIdByConnId :: Map.Map ConnId RoomId,
     lobby :: [ConnId],
     names :: Map.Map ConnId String,
-    stateByRoom :: Map.Map RoomId a
+    stateByRoom :: Map.Map RoomId a,
+    sessions :: Map.Map Token Session,
+    -- | Connections with no socket, which keep their place until resumed.
+    away :: Set.Set ConnId
   }
   deriving (Eq, Show)
 
@@ -48,11 +68,16 @@ newServerState =
       lobby = [],
       names = Map.empty,
       roomIdByConnId = Map.empty,
-      stateByRoom = Map.empty
+      stateByRoom = Map.empty,
+      sessions = Map.empty,
+      away = Set.empty
     }
 
 addClient :: Client conn -> ServerStateWS conn a -> ServerStateWS conn a
 addClient client s = s {clientsById = Map.insert (fst client) client (clientsById s)}
+
+mapServerState :: (ServerState a -> ServerState a) -> ServerStateWS conn a -> ServerStateWS conn a
+mapServerState f s = s {serverState = f (serverState s)}
 
 addToLobby :: ConnId -> ServerState a -> ServerState a
 addToLobby connId s = s {lobby = connId : lobby s}
@@ -81,6 +106,112 @@ removeClient connId s =
     { clientsById = Map.delete connId (clientsById s),
       serverState = removeFromLobby connId (removeFromRooms connId (serverState s))
     }
+
+registerSession :: Token -> ConnId -> ServerState a -> ServerState a
+registerSession token_ connId s =
+  s {sessions = Map.insert token_ (Session connId Nothing) (sessions s)}
+
+removeSessions :: ConnId -> ServerState a -> ServerState a
+removeSessions connId s =
+  s {sessions = Map.filter ((/= connId) . sessionConnId) (sessions s)}
+
+-- | The connection id a socket currently speaks for. There is none once another
+-- socket has taken its session over.
+attachedConnId :: SocketId -> ServerStateWS conn a -> Maybe ConnId
+attachedConnId sid s =
+  fst <$> find ((== sid) . fst . snd) (Map.toList (clientsById s))
+
+-- | Removes every trace of a connection that will never be resumed.
+forget :: ConnId -> ServerStateWS conn a -> ServerStateWS conn a
+forget connId =
+  mapServerState (\s -> removeSessions connId s {names = Map.delete connId (names s)})
+    . removeClient connId
+
+-- | A connection that never named itself or entered a room has no screen to
+-- come back to.
+isResumable :: ConnId -> ServerState a -> Bool
+isResumable connId s =
+  Map.member connId (names s) || Map.member connId (roomIdByConnId s)
+
+-- | Handles a socket closing. A socket that has been taken over changes nothing.
+disconnect :: SocketId -> ServerStateWS conn a -> ServerStateWS conn a
+disconnect sid s = maybe s leave (attachedConnId sid s)
+  where
+    leave connId
+      | isResumable connId (serverState s) =
+          mapServerState
+            (\state -> state {away = Set.insert connId (away state)})
+            s {clientsById = Map.delete connId (clientsById s)}
+      | otherwise = forget connId s
+
+snapshot :: ConnId -> ServerState a -> SocketResponse.Snapshot a
+snapshot connId s =
+  SocketResponse.Snapshot
+    { SocketResponse.snapshotConnId = connId,
+      SocketResponse.snapshotRoomId = room,
+      SocketResponse.snapshotPlayerNames =
+        maybe ownName (`getRoomPlayerNames` s) room,
+      SocketResponse.snapshotState = room >>= (`getStateInRoom` s)
+    }
+  where
+    room = getRoomId connId s
+    ownName = Map.filterWithKey (\key _ -> key == connId) (names s)
+
+type Outputs conn a = [(Client conn, SocketResponse.SocketResponse a)]
+
+-- | Moves a socket onto the connection that the token was issued to.
+resumeSession :: Client conn -> ResumeRequest -> ServerStateWS conn a -> (ServerStateWS conn a, Outputs conn a)
+resumeSession client (ResumeRequest token_ tab isReconnect) s =
+  case Map.lookup token_ (sessions (serverState s)) of
+    Nothing -> (s, [(client, SocketResponse.ResumeRejected)])
+    Just session
+      | isReconnect && maybe False (/= tab) (sessionTab session) ->
+          (s, [(client, SocketResponse.SessionTakenOver)])
+      | otherwise -> attach (sessionConnId session)
+  where
+    attach connId =
+      let -- The socket's own connection was only needed until now.
+          cleared = case attachedConnId (fst client) s of
+            Just current | current /= connId -> forget current s
+            _ -> s
+          displaced =
+            [ (old, SocketResponse.SessionTakenOver)
+              | Just old <- [Map.lookup connId (clientsById cleared)],
+                fst old /= fst client
+            ]
+          claim state =
+            state
+              { away = Set.delete connId (away state),
+                sessions = Map.insert token_ (Session connId (Just tab)) (sessions state)
+              }
+          attached =
+            mapServerState
+              claim
+              cleared {clientsById = Map.insert connId client (clientsById cleared)}
+       in (attached, displaced ++ [(client, SocketResponse.Resumed (snapshot connId (serverState attached)))])
+
+-- | Applies one request from a socket, returning what to send to which sockets.
+handleRequest ::
+  (a -> ConnId -> action -> Either String a) ->
+  (StdGen -> [ConnId] -> Either String a) ->
+  StdGen ->
+  SocketId ->
+  SocketRequest action ->
+  ServerStateWS conn a ->
+  (ServerStateWS conn a, Outputs conn a)
+handleRequest roomReducer roomStateInitializer gen sid request s =
+  case attachedConnId sid s >>= \connId -> (,) connId <$> Map.lookup connId (clientsById s) of
+    -- Taken over: the socket no longer speaks for anyone.
+    Nothing -> (s, [])
+    Just (connId, client) -> case request of
+      Resume resumeRequest -> resumeSession client resumeRequest s
+      _ -> case serverStateReducer roomReducer roomStateInitializer gen (serverState s) connId request of
+        Left err -> (s, [(client, SocketResponse.ErrorResponse err)])
+        Right (updated, responses) -> (s {serverState = updated}, Maybe.mapMaybe deliver responses)
+  where
+    -- Players who are away have no socket to send to.
+    deliver (connId, response) =
+      (\client -> (client, response)) <$> Map.lookup connId (clientsById s)
 
 addToRoom :: RoomId -> ConnId -> ServerState a -> ServerState a
 addToRoom roomId connId s =
@@ -151,7 +282,8 @@ serverStateReducer roomReducer roomStateInitializer g s connId r =
        in Right (nextState, msgs)
     InitRoom roomId_ ->
       let roomId = map toLower roomId_
-      in case roomStateInitializer g (getRoomConnIds roomId s) of
+          present = filter (`Set.notMember` away s) (getRoomConnIds roomId s)
+      in case roomStateInitializer g present of
           Left e -> Left e
           Right roomState ->
             let nextServerState = setStateInRoom roomId roomState s
@@ -169,6 +301,8 @@ serverStateReducer roomReducer roomStateInitializer g s connId r =
                       msgs = broadcast (SocketResponse.State nextState) roomId nextServerState
                    in Right (nextServerState, msgs)
                 Left err -> Left err
+    -- Resuming changes which socket a connection has, so see `resumeSession`.
+    Resume _ -> Left "Cannot resume here."
 
 broadcast :: SocketResponse.SocketResponse a -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse a)]
 broadcast msg roomId nextState =

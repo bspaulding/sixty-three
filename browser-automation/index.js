@@ -1,4 +1,5 @@
-// Acceptance test: four bots play a full game through the browser UI.
+// Acceptance test: four bots play a full game through the browser UI, leaving
+// and rejoining along the way.
 // Exits 0 only if the game finishes and every invariant holds.
 const playwright = require("playwright");
 const {
@@ -18,6 +19,9 @@ const MAX_MOVES = 1500;
 // How long the server or a page may take before we call it stuck.
 const TIMEOUT_MS = 10000;
 const POLL_MS = 50;
+// Longer than the app waits before reconnecting.
+const SETTLE_MS = 2500;
+const TOKEN_KEY = "sixty-three.token";
 
 class TestFailure extends Error {}
 
@@ -46,6 +50,9 @@ const snapshot = (page) =>
       ),
       trump: textsOf("#trump-suit").join("").toLowerCase(),
       scores: textsOf(".scores tbody td").map(Number),
+      table: [...document.querySelectorAll(".cards-in-play .card img")].map(
+        (el) => el.getAttribute("src")
+      ),
     };
   });
 
@@ -220,8 +227,13 @@ function pickTrumpMove({ page }) {
   );
 }
 
-async function discardMove({ page, partner }, view) {
-  const partnerHand = (await snapshot(partner().page)).hand;
+// Seats are assigned in join order, so partners joined two apart.
+const partnerOf = (player, players) =>
+  players[(players.indexOf(player) + 2) % players.length];
+
+async function discardMove(player, view, players) {
+  const { page } = player;
+  const partnerHand = (await snapshot(partnerOf(player, players).page)).hand;
   const { kind, cards } = chooseShedding(view.trump, view.hand, partnerHand);
   return move(`chose to ${kind} ${cards.join(", ")}`, async () => {
     await clickCards(page, cards);
@@ -274,7 +286,7 @@ async function nextMove(player, players) {
     throw await failure([player], "a game screen", "it shows something else");
   }
 
-  const { description, action } = await MOVES[phase](player, view);
+  const { description, action } = await MOVES[phase](player, view, players);
   await sendAndSync(player, players, description, action);
   console.log(`${player.name} ${description}`);
   await assertNoErrors(players);
@@ -296,17 +308,157 @@ async function nextMove(player, players) {
   return { kind: "moved" };
 }
 
+// ---- Tabs ----
+
+// Keeps hold of each socket the app opens, so that a check can drop one.
+const trackSockets = () => {
+  window.openedSockets = [];
+  window.WebSocket = class extends window.WebSocket {
+    constructor(...args) {
+      super(...args);
+      window.openedSockets.push(this);
+    }
+  };
+};
+
+async function openTab(context) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(TIMEOUT_MS);
+  return { page, messages: recordMessages(page) };
+}
+
+// ---- Rejoining ----
+
+const screenOf = async (page) => JSON.stringify(await snapshot(page));
+
+const shows = (page, text) =>
+  eventually(async () => (await snapshot(page)).text.includes(text));
+
+// Waits for the page to look exactly as it did before the player left.
+async function assertRestored(player, before, how) {
+  if (!(await eventually(async () => (await screenOf(player.page)) === before))) {
+    throw await failure(
+      [player],
+      `the same screen after it ${how}`,
+      `it differs from this one: ${JSON.parse(before).text}`
+    );
+  }
+}
+
+// Each way of leaving resolves to the player as they are afterwards.
+async function reload(player) {
+  const before = await screenOf(player.page);
+  await player.page.reload();
+  await assertRestored(player, before, "reloaded");
+  return player;
+}
+
+async function closeAndReopen(player) {
+  const before = await screenOf(player.page);
+  await player.page.close();
+  const reopened = { ...player, ...(await openTab(player.context)) };
+  await reopened.page.goto(APP_URL);
+  await assertRestored(reopened, before, "closed the page and opened it again");
+  return reopened;
+}
+
+async function dropSocket(player) {
+  const before = await screenOf(player.page);
+  await player.page.evaluate(() => window.openedSockets.at(-1).close());
+  if (!(await shows(player.page, "Connection lost"))) {
+    throw await failure([player], "a lost connection notice", "none appeared");
+  }
+  await assertRestored(player, before, "lost its socket");
+  return player;
+}
+
+async function openSecondTab(player) {
+  const before = await screenOf(player.page);
+  const newer = { ...player, ...(await openTab(player.context)) };
+  await newer.page.goto(APP_URL);
+  await assertRestored(newer, before, "was opened in a second tab");
+  if (!(await shows(player.page, "opened in another tab"))) {
+    throw await failure([player], "to be told it was replaced", "it was not");
+  }
+  // The old tab must not reconnect and take the seat back.
+  await sleep(SETTLE_MS);
+  await assertRestored(newer, before, "had its old tab left open");
+  if (!(await shows(player.page, "opened in another tab"))) {
+    throw await failure([player], "to stay replaced", "it came back");
+  }
+  await player.page.close();
+  return newer;
+}
+
+const replacing = (players, player) =>
+  players.map((other) => (other.name === player.name ? player : other));
+
+async function rejoin(players, { leave, seat }) {
+  const player = await leave(players[seat]);
+  console.log(`${player.name} rejoined (${leave.name})`);
+  const updated = replacing(players, player);
+  await assertNoErrors(updated);
+  return updated;
+}
+
+// One of these runs each time the game is found in the middle of a trick.
+const MID_TRICK_REJOINS = [
+  { leave: reload, seat: 0 },
+  { leave: closeAndReopen, seat: 1 },
+  { leave: dropSocket, seat: 2 },
+  { leave: openSecondTab, seat: 3 },
+];
+
+const isMidTrick = async ([{ page }]) => {
+  const { table } = await snapshot(page);
+  return table.length > 0 && table.length < PLAYER_NAMES.length;
+};
+
+async function assertBadTokenDiscarded(browser) {
+  const context = await browser.newContext();
+  const { page, messages } = await openTab(context);
+  const player = { name: "stranger", page, messages };
+  const storedToken = () =>
+    page.evaluate((key) => window.localStorage.getItem(key), TOKEN_KEY);
+
+  await page.goto(APP_URL);
+  await page.waitForSelector("#player-name");
+  await page.evaluate(
+    (key) => window.localStorage.setItem(key, "not-a-token"),
+    TOKEN_KEY
+  );
+  await page.reload();
+  await page.waitForSelector("#player-name");
+  const replaced = await eventually(
+    async () => (await storedToken()) !== "not-a-token"
+  );
+  if (!replaced || !(await storedToken())) {
+    throw await failure([player], "a bad token to be replaced", "it was not");
+  }
+  await assertNoErrors([player]);
+  console.log("a bad token led to the sign-in screen");
+  await context.close();
+}
+
 // ---- Game ----
 
-// Gives each player a turn, in order. Stops at the first failure.
-const takeTurns = (players) =>
-  players.reduce(
-    async (previous, player) => [
-      ...(await previous),
-      await nextMove(player, players),
-    ],
-    Promise.resolve([])
-  );
+// Gives each player a turn, in order, running the next pending rejoin whenever
+// a trick is under way. Stops at the first failure.
+const takeTurns = (game) =>
+  PLAYER_NAMES.reduce(async (previous, _name, seat) => {
+    const { players, outcomes, rejoins } = await previous;
+    const outcome = await nextMove(players[seat], players);
+    const [next, ...later] = rejoins;
+    const due =
+      next !== undefined &&
+      outcome.kind === "moved" &&
+      (await isMidTrick(players));
+    return {
+      players: due ? await rejoin(players, next) : players,
+      outcomes: [...outcomes, outcome],
+      rejoins: due ? later : rejoins,
+    };
+  }, Promise.resolve({ ...game, outcomes: [] }));
 
 async function assertFinalScores(players, outcomes) {
   const scores = outcomes.map((outcome) => outcome.scores.join(" to "));
@@ -328,11 +480,18 @@ async function assertFinalScores(players, outcomes) {
 }
 
 // Plays until all four players see the game is over.
-async function playGame(players, moves = 0, lastMoveAt = Date.now()) {
-  const outcomes = await takeTurns(players);
+async function playGame(game, moves = 0, lastMoveAt = Date.now()) {
+  const { players, outcomes, rejoins } = await takeTurns(game);
   await assertNoErrors(players);
 
   if (outcomes.every((outcome) => outcome.kind === "gameOver")) {
+    if (rejoins.length > 0) {
+      throw await failure(
+        players,
+        "every rejoin check to have run",
+        `${rejoins.length} never did`
+      );
+    }
     return assertFinalScores(players, outcomes);
   }
 
@@ -354,7 +513,11 @@ async function playGame(players, moves = 0, lastMoveAt = Date.now()) {
     }
     await sleep(POLL_MS);
   }
-  return playGame(players, moves + moved, moved ? Date.now() : lastMoveAt);
+  return playGame(
+    { players, rejoins },
+    moves + moved,
+    moved ? Date.now() : lastMoveAt
+  );
 }
 
 // ---- Setup ----
@@ -373,46 +536,51 @@ async function signIn(page, name, roomId) {
   return page.locator("#room-id").innerText();
 }
 
-async function joinPlayer(context, name, roomId) {
-  const page = await context.newPage();
-  page.setDefaultTimeout(TIMEOUT_MS);
-  const player = { name, page, messages: recordMessages(page) };
+// Each player has a browser context of their own: tabs of one context share
+// the stored token, so would all be the same player.
+async function joinPlayer(browser, name, roomId) {
+  const context = await browser.newContext();
+  await context.addInitScript(trackSockets);
+  const player = { name, context, ...(await openTab(context)) };
   try {
-    return { player, roomId: await signIn(page, name, roomId) };
+    return { player, roomId: await signIn(player.page, name, roomId) };
   } catch (error) {
     const expected = `to ${roomId ? "join" : "create"} a room at ${APP_URL}`;
     throw await failure([player], expected, `it failed: ${reasonOf(error)}`);
   }
 }
 
-// Seats are assigned in join order, so partners joined two apart.
-const seat = (players) =>
-  players.map((player, i) => ({
-    ...player,
-    partner: () => players[(i + 2) % players.length],
-  }));
-
-async function joinPlayers(context) {
+async function joinPlayers(browser) {
   const [hostName, ...guestNames] = PLAYER_NAMES;
-  const host = await joinPlayer(context, hostName);
+  const host = await joinPlayer(browser, hostName);
   const guests = await guestNames.reduce(
     async (previous, name) => [
       ...(await previous),
-      (await joinPlayer(context, name, host.roomId)).player,
+      (await joinPlayer(browser, name, host.roomId)).player,
     ],
     Promise.resolve([])
   );
-  return seat([host.player, ...guests]);
+  return [host.player, ...guests];
 }
 
+// Before the game starts, rejoining must keep the room and the seating.
+const LOBBY_REJOINS = [
+  { leave: reload, seat: 0 },
+  { leave: closeAndReopen, seat: 2 },
+];
+
 async function runTest(browser) {
-  const players = await joinPlayers(await browser.newContext());
+  await assertBadTokenDiscarded(browser);
+  const players = await LOBBY_REJOINS.reduce(
+    async (previous, check) => rejoin(await previous, check),
+    joinPlayers(browser)
+  );
   const [host] = players;
   await sendAndSync(host, players, "started the game", () =>
     host.page.click("#start-game")
   );
   await assertNoErrors(players);
-  return playGame(players);
+  return playGame({ players, rejoins: MID_TRICK_REJOINS });
 }
 
 async function main() {
