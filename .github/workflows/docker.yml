@@ -1,7 +1,7 @@
 name: Docker
 
 # The single entry point for CI: runs both test suites, then builds the image.
-# The image is only published on push, and only after both suites pass.
+# The image is only published for v* tags, and only after both suites pass.
 on:
   push:
     branches: [ main ]
@@ -42,7 +42,7 @@ jobs:
         curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors \
           http://localhost:8080/ > /dev/null || { docker logs sixty-three; exit 1; }
     - name: Publish image
-      if: github.event_name == 'push'
+      if: startsWith(github.ref, 'refs/tags/v')
       env:
         GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         IMAGE: ghcr.io/bspaulding/sixty-three
