@@ -59,7 +59,7 @@ type alias Model =
     , tempName : String
     , gameState : Maybe GameState.GameState
     , lastErrorMsg : Maybe String
-    , tempBid : Int
+    , tempBid : Maybe Int -- what the bid box holds, if it is a number
     , selectedCards : Set String -- CardId really just Card.toString
     , decodingErrors : List D.Error
     , debugMode : Bool
@@ -76,7 +76,7 @@ defaultInitState =
     , tempName = ""
     , gameState = Nothing
     , lastErrorMsg = Nothing
-    , tempBid = 0
+    , tempBid = Nothing
     , selectedCards = Set.empty
     , decodingErrors = []
     , debugMode = False
@@ -99,7 +99,7 @@ midGameInitState =
     , roomId = Just "prtc"
     , tempRoomId = ""
     , tempName = ""
-    , tempBid = 0
+    , tempBid = Nothing
     , selectedCards = Set.empty
     , decodingErrors = []
     , lastErrorMsg = Nothing
@@ -155,6 +155,7 @@ type Msg
     | SubmitName
     | StartGame
     | BidChanged String
+    | SubmitBid
     | TakeGameAction GameAction
     | CardSelected Card
     | DiscardSelected
@@ -239,10 +240,19 @@ step msg model =
                     ( model, [] )
 
         BidChanged bid ->
-            ( { model | tempBid = Maybe.withDefault model.tempBid (String.toInt bid) }, [] )
+            ( { model | tempBid = String.toInt bid }, [] )
+
+        SubmitBid ->
+            case model.tempBid of
+                Just bid ->
+                    ( { model | tempBid = Nothing }, [ sendAction (GameAction.Bid bid) ] )
+
+                Nothing ->
+                    ( model, [] )
 
         TakeGameAction gameAction ->
-            ( model, [ sendAction gameAction ] )
+            -- Whatever is done instead of bidding, a pending bid goes stale.
+            ( { model | tempBid = Nothing }, [ sendAction gameAction ] )
 
         CardSelected card ->
             if weAreTricking model then
@@ -881,12 +891,18 @@ playerName_ playersByConnId gamePlayersByConnId player =
             p.name
 
 
-bidFormView : Int -> Html Msg
+bidFormView : Maybe Int -> Html Msg
 bidFormView tempBid =
     div []
         [ span [] [ text "Enter Bid: " ]
-        , input [ type_ "number", id "enter-bid", onInput BidChanged ] []
-        , button [ id "submit-bid", onClick (TakeGameAction (GameAction.Bid tempBid)) ] [ text "Submit Bid" ]
+        , input
+            [ type_ "number"
+            , id "enter-bid"
+            , value (Maybe.withDefault "" (Maybe.map String.fromInt tempBid))
+            , onInput BidChanged
+            ]
+            []
+        , button [ id "submit-bid", onClick SubmitBid ] [ text "Submit Bid" ]
         , button [ id "pass-bid", onClick (TakeGameAction GameAction.BidPass) ] [ text "Pass" ]
         ]
 

@@ -130,8 +130,8 @@ bidding =
         , test "submits the number typed" <|
             \_ ->
                 playing gameState
-                    |> (\model -> { model | tempBid = 30 })
-                    |> click "submit-bid" (TakeGameAction (Bid 30))
+                    |> (\model -> { model | tempBid = Just 30 })
+                    |> click "submit-bid" SubmitBid
         , test "tells the others whose bid they are waiting for" <|
             \_ ->
                 Expect.all

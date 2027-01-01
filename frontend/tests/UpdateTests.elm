@@ -7,16 +7,20 @@ import Card exposing (Card(..))
 import Dict
 import Expect
 import Face exposing (Face(..))
-import Fixtures exposing (gameState, inRoom)
+import Fixtures exposing (byId, gameState, inRoom, render)
 import GameAction exposing (GameAction(..))
 import GamePlayer exposing (GamePlayer(..))
 import GameState exposing (GameState)
+import Html.Attributes
 import Main exposing (Model, Msg(..), Outgoing(..), defaultInitState, step)
 import Modal exposing (Modal(..))
 import Session exposing (Status(..))
 import Set
 import Suit exposing (Suit(..))
 import Test exposing (..)
+import Test.Html.Event as Event
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
 import WSMessage exposing (Request(..))
 
 
@@ -62,6 +66,59 @@ selected =
     List.map Card.toString >> Set.fromList
 
 
+{-| What pressing Submit Bid sends, going through the rendered button.
+-}
+submitBid : Model -> Result String (List Outgoing)
+submitBid model =
+    render model
+        |> Query.find [ byId "submit-bid" ]
+        |> Event.simulate Event.click
+        |> Event.toResult
+        |> Result.map (\msg -> sent msg model)
+
+
+bids : Test
+bids =
+    let
+        open =
+            inRoom (Just gameState)
+
+        typed inputs =
+            apply (List.map BidChanged inputs) open
+
+        boxHolds content =
+            render >> Query.find [ byId "enter-bid" ] >> Query.has [ Selector.attribute (Html.Attributes.value content) ]
+    in
+    describe "the bid box"
+        [ test "sends the number that was typed" <|
+            \_ ->
+                typed [ "3", "30" ]
+                    |> submitBid
+                    |> Expect.equal (Ok [ Request (GameActionRequest (Bid 30)) ])
+        , test "sends nothing when nothing was typed" <|
+            \_ -> submitBid open |> Expect.equal (Ok [])
+        , test "sends nothing once the number is cleared" <|
+            \_ -> typed [ "30", "" ] |> submitBid |> Expect.equal (Ok [])
+        , test "sends nothing once the number is made invalid" <|
+            \_ -> typed [ "30", "3.5" ] |> submitBid |> Expect.equal (Ok [])
+        , test "shows the pending bid in the box" <|
+            \_ -> typed [ "30" ] |> boxHolds "30"
+        , test "empties the box after submitting" <|
+            \_ ->
+                typed [ "30" ]
+                    |> apply [ SubmitBid ]
+                    |> Expect.all
+                        [ boxHolds ""
+                        , submitBid >> Expect.equal (Ok [])
+                        ]
+        , test "forgets the pending bid on passing" <|
+            \_ ->
+                typed [ "30" ]
+                    |> apply [ TakeGameAction BidPass ]
+                    |> boxHolds ""
+        ]
+
+
 lobby : Test
 lobby =
     describe "before the game"
@@ -99,7 +156,7 @@ actions =
             \_ ->
                 apply [ BidChanged "42" ] (inRoom (Just gameState))
                     |> .tempBid
-                    |> Expect.equal 42
+                    |> Expect.equal (Just 42)
         , test "sends the action taken" <|
             \_ ->
                 sent (TakeGameAction (PickTrump Clubs)) discarding
@@ -178,4 +235,4 @@ other =
 
 all : Test
 all =
-    describe "update" [ lobby, actions, selecting, other ]
+    describe "update" [ bids, lobby, actions, selecting, other ]
