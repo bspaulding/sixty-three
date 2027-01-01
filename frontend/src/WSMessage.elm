@@ -23,7 +23,7 @@ type WSMessage
     | IdentifyConnection ConnId
     | CreateRoomResponse RoomId
     | PlayerJoinedRoom ConnId String
-    | JoinedRoomResponse RoomId (Dict.Dict ConnId String)
+    | JoinedRoomResponse RoomId (Dict.Dict ConnId String) (List Departure)
     | PlayerNameChanged ConnId String
     | State GameState.GameState
     | SessionToken Token
@@ -162,9 +162,10 @@ wsMessageDecoder type_ =
             D.map2 PlayerJoinedRoom (D.field "connId" D.string) (D.field "name" D.string)
 
         "JoinedRoom" ->
-            D.map2 JoinedRoomResponse
+            D.map3 JoinedRoomResponse
                 (D.field "roomId" D.string)
                 (D.field "playerNamesById" (D.dict D.string))
+                (D.field "departed" departuresDecoder)
 
         "PlayerNameChanged" ->
             D.map2 PlayerNameChanged (D.field "connId" D.string) (D.field "name" D.string)

@@ -1079,10 +1079,22 @@ async function assertLeaving(browser) {
   if (!(await shows(leaver.page, "there is no seat for you"))) {
     throw await failure([leaver], "only to watch", "it was given a seat");
   }
-  await leaveRoom(leaver);
+  // Someone who comes to watch is told who left before they came.
+  await assertTold(
+    [leaver],
+    `${leaver.name} and ${second.name} left the game. CPUs are playing their seats.`
+  );
 
   await leaveRoom(host);
   await leaveRoom(fourth);
+  const everyone = [leaver, second, host, fourth].map(({ name }) => name);
+  await assertTold(
+    [leaver],
+    `${everyone.slice(0, 3).join(", ")}, and ${everyone[3]} left the game. ` +
+      "Nobody is playing it now, so it has stopped."
+  );
+  console.log("a watcher was told who left, and that play had stopped");
+  await leaveRoom(leaver);
   await leaver.page.fill('input[name="room-id"]', roomId);
   await leaver.page.click("#join-room");
   if (!(await shows(leaver.page, "No room with id"))) {

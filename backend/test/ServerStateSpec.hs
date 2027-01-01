@@ -123,7 +123,7 @@ spec = do
         let msgs = snd <$> result
         msgs
           `shouldBe` Right
-            [ (connId, SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown")])),
+            [ (connId, SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown")]) []),
               (connId, SocketResponse.SeatsChanged [PersonSeat connId, CpuSeat, CpuSeat, CpuSeat])
             ]
 
@@ -194,7 +194,7 @@ spec = do
       it "is answered again on creating while alone in a room with no game" $
         createAgain alone
           `shouldBe` Right
-            (alone, [(connId, SocketResponse.JoinedRoom "wxyz" (Map.fromList [(connId, "Unknown")])), (connId, seatsOf alone)])
+            (alone, [(connId, SocketResponse.JoinedRoom "wxyz" (Map.fromList [(connId, "Unknown")]) []), (connId, seatsOf alone)])
 
       it "cannot create another once their room has a game, even alone" $ do
         let playing = setStateInRoom "wxyz" (TestState "updated" [connId]) alone
@@ -203,7 +203,7 @@ spec = do
       -- A double-clicked Join sends the same request twice.
       let both = moveClientToRoom "lcbg" connId (moveClientToRoom "lcbg" "creator" (seatedRoom "lcbg"))
       let joinAgain initialState = reducer initialState connId (SocketRequest.JoinRoom "LCBG")
-      let joined = SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown"), ("creator", "Unknown")])
+      let joined = SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown"), ("creator", "Unknown")]) []
 
       it "is answered again on joining the room they are in, changing nothing" $
         joinAgain both

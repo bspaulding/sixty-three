@@ -5,7 +5,8 @@
     "joinedRoom": {
       "type": "JoinedRoom",
       "roomId": "abcd",
-      "playerNamesById": {"conn-1": "Ada", "conn-2": "Grace"}
+      "playerNamesById": {"conn-1": "Ada", "conn-2": "Grace"},
+      "departed": [{"connId": "conn-3", "name": "Joan"}]
     },
     "playerJoinedRoom": {"type": "PlayerJoinedRoom", "connId": "conn-2", "name": "Grace"},
     "playerNameChanged": {"type": "PlayerNameChanged", "connId": "conn-1", "name": "Ada"},

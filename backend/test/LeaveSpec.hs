@@ -202,6 +202,10 @@ spec = describe "leaving a room" $ do
       roomState back `shouldBe` Just after
       getSeats room (serverState back) `shouldBe` [CpuSeat, PersonSeat "grace", CpuSeat, CpuSeat]
 
+    it "tells someone who comes to watch afterwards who has left" $ do
+      let (_, welcomed) = request "ada" (JoinRoom room) left
+      [gone | JoinedRoom _ _ gone <- to "ada" welcomed] `shouldBe` [[ada]]
+
     it "cannot be restarted" $
       to "grace" (snd (request "grace" (InitRoom room) left))
         `shouldBe` [ErrorResponse "This room already has a game."]

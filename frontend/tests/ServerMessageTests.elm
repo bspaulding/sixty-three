@@ -57,6 +57,7 @@ joined =
     typed "JoinedRoom"
         [ ( "roomId", E.string "wxyz" )
         , ( "playerNamesById", E.object [ ( "a", E.string "Ada" ), ( "b", E.string "Grace" ) ] )
+        , ( "departed", E.list identity [] )
         ]
 
 

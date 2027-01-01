@@ -12,7 +12,8 @@ import Token
 data SocketResponse a
   = ErrorResponse String
   | IdentifyConnection String
-  | JoinedRoom {roomId :: String, playerNamesById :: Map.Map String String}
+  | -- | `departed` is as for `PlayerLeftRoom`, for those who come later.
+    JoinedRoom {roomId :: String, playerNamesById :: Map.Map String String, departed :: [Departure]}
   | PlayerJoinedRoom {connId :: String, name :: String}
   | PlayerNameChanged {connId :: String, name :: String}
   | State a

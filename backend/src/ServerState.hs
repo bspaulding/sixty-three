@@ -425,7 +425,7 @@ isAloneBeforeGame connId roomId s =
 -- included, so that they are not offered to start one.
 welcome :: (ConnId -> a -> view) -> ConnId -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
 welcome view connId roomId s =
-  (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId s))
+  (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId s) (getDepartures roomId s))
     : filter ((== connId) . fst) (seatMessages roomId s)
     ++ [(connId, SocketResponse.State (view connId roomState)) | Just roomState <- [getStateInRoom roomId s]]
 
