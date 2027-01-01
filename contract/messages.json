@@ -24,7 +24,7 @@
         "trump": null,
         "previousRounds": [],
         "playersByConnId": {},
-        "summary": {"teamScores": [0, 0], "gameOver": false, "trick": null}
+        "summary": {"teamScores": [0, 0], "winner": null, "trick": null}
       }
     },
     "stateMidRound": {
@@ -67,7 +67,7 @@
           "conn-3": "PlayerThree",
           "conn-4": "PlayerFour"
         },
-        "summary": {"teamScores": [27, 5], "gameOver": false, "trick": null}
+        "summary": {"teamScores": [27, 5], "winner": null, "trick": null}
       }
     },
     "stateTrickTaken": {
@@ -94,9 +94,29 @@
         "playersByConnId": {},
         "summary": {
           "teamScores": [0, 0],
-          "gameOver": false,
+          "winner": null,
           "trick": {"takenBy": "PlayerTwo", "trickPoints": 40}
         }
+      }
+    },
+    "stateGameWon": {
+      "type": "State",
+      "payload": {
+        "dealer": "PlayerFour",
+        "currentBid": null,
+        "bidPassed": [],
+        "hands": [],
+        "handSizes": [],
+        "tricks": [],
+        "playerInControl": "PlayerOne",
+        "firstCardPlayed": null,
+        "cardsInPlay": [],
+        "trump": null,
+        "previousRounds": [
+          [["PlayerOne", 25], [["PlayerOne", 205], ["PlayerTwo", 210]]]
+        ],
+        "playersByConnId": {},
+        "summary": {"teamScores": [205, 210], "winner": "TeamTwoFour", "trick": null}
       }
     },
     "sessionToken": {"type": "SessionToken", "payload": "secret-1"},
@@ -128,7 +148,7 @@
           "playersByConnId": {},
           "summary": {
             "teamScores": [0, 0],
-            "gameOver": false,
+            "winner": null,
             "trick": {"takenBy": "PlayerTwo", "trickPoints": 40}
           }
         }

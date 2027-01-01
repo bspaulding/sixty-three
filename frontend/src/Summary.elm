@@ -6,12 +6,15 @@ only there.
 
 import GamePlayer exposing (GamePlayer)
 import Json.Decode as D
+import Team exposing (Team)
 
 
 type alias Summary =
     { -- Players one and three, then players two and four.
       teamScores : ( Int, Int )
-    , gameOver : Bool
+
+    -- Nobody until the game is over.
+    , winner : Maybe Team
 
     -- The trick just finished, until the next one is led.
     , trick : Maybe Trick
@@ -28,7 +31,7 @@ decode : D.Decoder Summary
 decode =
     D.map3 Summary
         (D.field "teamScores" (D.map2 Tuple.pair (D.index 0 D.int) (D.index 1 D.int)))
-        (D.field "gameOver" D.bool)
+        (D.field "winner" (D.nullable Team.decode))
         (D.field "trick" (D.nullable trickDecoder))
 
 

@@ -50,6 +50,7 @@ const snapshot = (page) =>
         (el) => el.id
       ),
       trump: textsOf("#trump-suit").join("").toLowerCase(),
+      winner: textsOf(".winning-team").join(""),
       scores: textsOf(".scores tbody td").map(Number),
       table: [...document.querySelectorAll(".cards-in-play .card img")].map(
         (el) => el.getAttribute("src")
@@ -270,7 +271,7 @@ function pickTrumpMove({ page }) {
   );
 }
 
-// Seats are assigned in join order, so partners joined two apart.
+// Seats are assigned by join order, so partners joined two apart.
 const partnerOf = (player, players) =>
   players[(players.indexOf(player) + 2) % players.length];
 
@@ -323,7 +324,9 @@ async function nextMove(player, players) {
   const view = await snapshot(player.page);
   const phase = phaseOf(view);
 
-  if (phase === "gameOver") return { kind: "gameOver", scores: view.scores };
+  if (phase === "gameOver") {
+    return { kind: "gameOver", scores: view.scores, winner: view.winner };
+  }
   if (phase.startsWith("wait")) return { kind: "waiting" };
   if (!MOVES[phase]) {
     throw await failure([player], "a game screen", "it shows something else");
@@ -503,6 +506,15 @@ const takeTurns = (game) =>
     };
   }, Promise.resolve({ ...game, outcomes: [] }));
 
+// The server seats players in the reverse of the order they joined in, so the
+// first score column belongs to the last to join and their partner.
+const winnerLine = (column) => {
+  const [first, third] = [...PLAYER_NAMES]
+    .reverse()
+    .filter((_name, seat) => seat % 2 === column);
+  return `${first} and ${third} win!`;
+};
+
 async function assertFinalScores(players, outcomes) {
   const scores = outcomes.map((outcome) => outcome.scores.join(" to "));
   if (new Set(scores).size !== 1) {
@@ -512,14 +524,24 @@ async function assertFinalScores(players, outcomes) {
       `they see ${scores.join(" / ")}`
     );
   }
-  if (!outcomes[0].scores.some((score) => score >= WINNING_SCORE)) {
+  const [odds, evens] = outcomes[0].scores;
+  if (Math.max(odds, evens) < WINNING_SCORE || odds === evens) {
     throw await failure(
       players,
-      `a team to have at least ${WINNING_SCORE} when the game is over`,
+      `one team to be ahead with at least ${WINNING_SCORE} when the game is over`,
       `the score is ${scores[0]}`
     );
   }
-  return scores[0];
+  const expected = winnerLine(odds > evens ? 0 : 1);
+  const named = outcomes.map((outcome) => outcome.winner);
+  if (named.some((winner) => winner !== expected)) {
+    throw await failure(
+      players,
+      `all four players to see "${expected}"`,
+      `they see ${named.map((winner) => `"${winner}"`).join(" / ")}`
+    );
+  }
+  return `${scores[0]}, ${expected}`;
 }
 
 // Plays until all four players see the game is over.

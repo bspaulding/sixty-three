@@ -17,6 +17,7 @@ import Session exposing (Session, Status(..))
 import Set exposing (Set)
 import String
 import Suit exposing (Suit(..))
+import Team exposing (Team)
 import Tuple
 import WSMessage
 
@@ -120,7 +121,7 @@ midGameInitState =
                 ]
             , summary =
                 { teamScores = ( 0, 0 )
-                , gameOver = False
+                , winner = Nothing
                 , trick = Just { takenBy = PlayerFour, trickPoints = 16 }
                 }
             }
@@ -539,11 +540,30 @@ scoreView state =
 
 gameView : Model -> GamePlayer -> GameState.GameState -> Html Msg
 gameView model player state =
-    if state.summary.gameOver then
-    div [] [scoreView state,
-    text "Game is Over!"
-    ]
-    else
+    case state.summary.winner of
+        Just winner ->
+            gameOverView model winner state
+
+        Nothing ->
+            roundView model player state
+
+
+gameOverView : Model -> Team -> GameState.GameState -> Html Msg
+gameOverView model winner state =
+    let
+        ( first, second ) =
+            Team.seats winner
+    in
+    div []
+        [ scoreView state
+        , text "Game is Over!"
+        , div [ class "winning-team" ]
+            [ text (playerName model first ++ " and " ++ playerName model second ++ " win!") ]
+        ]
+
+
+roundView : Model -> GamePlayer -> GameState.GameState -> Html Msg
+roundView model player state =
     div []
         [ scoreView state
         , case state.currentBid of

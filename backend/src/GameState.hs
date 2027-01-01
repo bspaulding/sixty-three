@@ -7,6 +7,7 @@ module GameState where
 import Card
 import Data.Aeson
 import qualified Data.Map as Map
+import Data.Maybe (isJust)
 import GHC.Generics
 import Player
 import System.Random
@@ -37,7 +38,8 @@ data GameState = GameState
 data Summary = Summary
   { -- | Players one and three, then players two and four.
     summaryTeamScores :: (Integer, Integer),
-    summaryGameOver :: Bool,
+    -- | Nobody until the game is over.
+    summaryWinner :: Maybe Team,
     -- | The trick just finished, until the next one is led.
     summaryTrick :: Maybe TrickSummary
   }
@@ -53,7 +55,7 @@ instance ToJSON Summary where
   toJSON summary =
     object
       [ "teamScores" .= summaryTeamScores summary,
-        "gameOver" .= summaryGameOver summary,
+        "winner" .= summaryWinner summary,
         "trick" .= summaryTrick summary
       ]
 
@@ -61,7 +63,7 @@ summarize :: GameState -> Summary
 summarize state =
   Summary
     { summaryTeamScores = getTotalScore state,
-      summaryGameOver = getGameOver state,
+      summaryWinner = getWinner state,
       summaryTrick = getFinishedTrick state
     }
 
@@ -167,6 +169,18 @@ biddingTeamScore bid points
   | otherwise = points
 
 getGameOver :: GameState -> Bool
-getGameOver state = teamOddScore >= 200 || teamEvenScore >= 200
-  where
-    (teamOddScore, teamEvenScore) = getTotalScore state
+getGameOver = isJust . getWinner
+
+getWinner :: GameState -> Maybe Team
+getWinner = winnerOf . getTotalScore
+
+winningScore :: Integer
+winningScore = 200
+
+-- A team wins by reaching the winning score and being ahead. Teams tied there
+-- play on until one of them is.
+winnerOf :: (Integer, Integer) -> Maybe Team
+winnerOf (teamOdd, teamEven)
+  | max teamOdd teamEven < winningScore || teamOdd == teamEven = Nothing
+  | teamOdd > teamEven = Just TeamOneThree
+  | otherwise = Just TeamTwoFour

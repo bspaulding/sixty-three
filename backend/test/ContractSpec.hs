@@ -63,12 +63,21 @@ expectedMessages =
       ("stateNewGame", State (viewFor "conn-1" initialGameState)),
       ("stateMidRound", State (viewFor "conn-2" midRoundState)),
       ("stateTrickTaken", State (viewFor "conn-1" trickTakenState)),
+      ("stateGameWon", State (viewFor "conn-1" gameWonState)),
       ("sessionToken", SessionToken (Token "secret-1")),
       ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just (viewFor "conn-1" trickTakenState)))),
       ("resumedBeforeRoom", Resumed (Snapshot "conn-1" Nothing (Map.fromList [("conn-1", "Ada")]) Nothing)),
       ("resumeRejected", ResumeRejected),
       ("sessionTakenOver", SessionTakenOver)
     ]
+
+-- | Both teams passed 200 in the same round, teams two/four by more.
+gameWonState :: GameState
+gameWonState =
+  initialGameState
+    { previousRounds =
+        [((PlayerOne, 25), Map.fromList [(PlayerOne, 205), (PlayerTwo, 210)])]
+    }
 
 midRoundState :: GameState
 midRoundState =

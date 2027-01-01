@@ -12,6 +12,7 @@ import GameState exposing (GameState)
 import Main exposing (Model, defaultInitState)
 import Suit exposing (Suit(..))
 import Summary exposing (Summary)
+import Team exposing (Team(..))
 import Test exposing (..)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
@@ -35,7 +36,7 @@ playing summary =
 
 inProgress : Summary
 inProgress =
-    { teamScores = ( 41, -30 ), gameOver = False, trick = Nothing }
+    { teamScores = ( 41, -30 ), winner = Nothing, trick = Nothing }
 
 
 modelFor : GameState -> Model
@@ -51,6 +52,36 @@ modelFor state =
 render : Summary -> Query.Single Main.Msg
 render =
     playing >> modelFor >> Main.view >> Query.fromHtml
+
+
+{-| As `render`, with all four seats taken by named players.
+-}
+renderAll : Summary -> Query.Single Main.Msg
+renderAll summary =
+    let
+        state =
+            playing summary
+
+        seats =
+            [ ( "one", "Ada", PlayerOne )
+            , ( "two", "Grace", PlayerTwo )
+            , ( "three", "Edsger", PlayerThree )
+            , ( "four", "Barbara", PlayerFour )
+            ]
+
+        model =
+            modelFor
+                { state
+                    | playersByConnId =
+                        Dict.fromList (List.map (\( connId, _, seat ) -> ( connId, seat )) seats)
+                }
+    in
+    { model
+        | playersById =
+            Dict.fromList (List.map (\( connId, name, _ ) -> ( connId, { id = connId, name = name } )) seats)
+    }
+        |> Main.view
+        |> Query.fromHtml
 
 
 all : Test
@@ -71,8 +102,20 @@ all =
                 render inProgress
                     |> Query.find [ Selector.class "winning-player" ]
                     |> Query.hasNot [ Selector.containing [ Selector.text "takes the trick" ] ]
-        , test "shows the game is over" <|
+        , test "shows the game is over once there is a winner" <|
             \_ ->
-                render { inProgress | gameOver = True }
+                render { inProgress | winner = Just TeamOneThree }
                     |> Query.has [ Selector.text "Game is Over!" ]
+        , test "plays on while there is no winner, whatever the scores" <|
+            \_ ->
+                render { inProgress | teamScores = ( 210, 210 ) }
+                    |> Query.hasNot [ Selector.text "Game is Over!" ]
+        , test "names the players of the winning team" <|
+            \_ ->
+                renderAll { inProgress | winner = Just TeamOneThree }
+                    |> Query.has [ Selector.text "Ada and Edsger win!" ]
+        , test "names the other team when it wins" <|
+            \_ ->
+                renderAll { inProgress | winner = Just TeamTwoFour }
+                    |> Query.has [ Selector.text "Grace and Barbara win!" ]
         ]

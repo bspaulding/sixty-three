@@ -990,9 +990,17 @@ checkGame (Right (GameLog rounds end)) =
       counterexample "bidding did not open to the left of the dealer" $
         map (getCurrentPlayer . logDealt) rounds
           === map (enumNext . dealer . logDealt) rounds,
-      counterexample ("the game ended without a team at 200: " <> show (getTotalScore end)) $
-        uncurry max (getTotalScore end) >= 200
+      counterexample ("the game ended without a winner: " <> show (getTotalScore end)) $
+        decided (getTotalScore end),
+      counterexample "a round was played after the game had been won" $
+        not (any (decided . getTotalScore . logDealt) rounds),
+      counterexample "the winner is not the team with the higher score" $
+        getWinner end === Just (leading (getTotalScore end))
     ]
+  where
+    -- Restated here rather than taken from the game, to check it against.
+    decided (odds, evens) = max odds evens >= 200 && odds /= evens
+    leading (odds, evens) = if odds > evens then TeamOneThree else TeamTwoFour
 
 handSizes :: GameState -> [Int]
 handSizes state = map (length . (`getHand` state)) players
