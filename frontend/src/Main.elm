@@ -213,10 +213,7 @@ update msg model =
             ( model, WSMessage.sendGameAction gameAction )
 
         CardSelected card ->
-            if roundIsOver model then
-                ( model, Cmd.none )
-
-            else if weAreTricking model then
+            if weAreTricking model then
                 ( model, WSMessage.sendGameAction (Play card) )
 
             else
@@ -261,11 +258,6 @@ update msg model =
               }
             , Cmd.none
             )
-
-
-roundIsOver : Model -> Bool
-roundIsOver model =
-    Maybe.andThen (.summary >> .finishedRound) model.gameState /= Nothing
 
 
 weAreTricking : Model -> Bool

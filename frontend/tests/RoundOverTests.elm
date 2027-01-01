@@ -13,7 +13,6 @@ import GamePlayer exposing (GamePlayer(..))
 import GameState exposing (GameState)
 import Main exposing (Model, Msg(..), defaultInitState)
 import Session
-import Set
 import Suit exposing (Suit(..))
 import Team exposing (Team(..))
 import Test exposing (..)
@@ -134,10 +133,11 @@ all =
             \_ ->
                 render won
                     |> Query.hasNot confirmButton
-        , test "does not play a card of the last trick when it is clicked" <|
+        , test "does not react to a click on a card of the last trick" <|
             \_ ->
-                Main.update (CardSelected Joker) (modelFor (finished [ PlayerOne ]))
-                    |> Tuple.first
-                    |> .selectedCards
-                    |> Expect.equal Set.empty
+                render (finished [ PlayerOne ])
+                    |> Query.find [ Selector.id "joker" ]
+                    |> Event.simulate Event.click
+                    |> Event.toResult
+                    |> Expect.err
         ]
