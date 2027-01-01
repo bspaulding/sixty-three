@@ -136,6 +136,12 @@ spec = describe "sessions" $ do
     let outputs = snd (request "new" (InitRoom "lcbg") resumed)
     to "new" outputs `shouldBe` [State (TestView "ada" (TestState ["grace", "ada"]))]
 
+  it "counts a rejoined player as still in their room" $ do
+    let resumed = sending "new" (resumeFrom "ada" "tab" False) reloaded
+    let (next, outputs) = request "new" CreateRoom resumed
+    outputs `shouldBe` [(("new", ()), ErrorResponse "You are already in room 'lcbg'. Leave it first.")]
+    serverState next `shouldBe` serverState resumed
+
   describe "when the old socket is still open" $ do
     let (taken, outputs) = request "new" (resumeFrom "ada" "newer" False) (open "new" started)
 
