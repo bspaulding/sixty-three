@@ -166,31 +166,6 @@ sendRequest =
     encodeRequest >> E.encode 0 >> sendMessage
 
 
-createRoom : Cmd msg
-createRoom =
-    sendRequest CreateRoomRequest
-
-
-joinRoom : RoomId -> Cmd msg
-joinRoom =
-    JoinRoomRequest >> sendRequest
-
-
-setPlayerName : String -> Cmd msg
-setPlayerName =
-    SetPlayerNameRequest >> sendRequest
-
-
-initRoom : RoomId -> Cmd msg
-initRoom =
-    InitRoomRequest >> sendRequest
-
-
-sendResume : Resume -> Cmd msg
-sendResume =
-    ResumeRequest >> sendRequest
-
-
 sendGameAction : GameAction -> Cmd msg
 sendGameAction =
     GameActionRequest >> sendRequest

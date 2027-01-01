@@ -163,17 +163,49 @@ type Msg
     | SocketClosed
 
 
+{-| Something `update` wants done outside the app. Commands cannot be inspected,
+so `step` describes them as data and only `update` performs them.
+-}
+type Outgoing
+    = Request WSMessage.Request
+    | RawMessage String
+    | SaveToken WSMessage.Token
+    | CloseSocket
+
+
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
+    step msg model
+        |> Tuple.mapSecond (List.map perform >> Cmd.batch)
+
+
+perform : Outgoing -> Cmd Msg
+perform outgoing =
+    case outgoing of
+        Request request ->
+            WSMessage.sendRequest request
+
+        RawMessage message ->
+            WSMessage.sendMessage message
+
+        SaveToken token ->
+            storeToken token
+
+        CloseSocket ->
+            disconnect ()
+
+
+step : Msg -> Model -> ( Model, List Outgoing )
+step msg model =
     case msg of
         NoOp ->
-            ( model, Cmd.none )
+            ( model, [] )
 
         SocketClosed ->
-            ( { model | session = Session.socketClosed model.session }, Cmd.none )
+            ( { model | session = Session.socketClosed model.session }, [] )
 
         WebsocketSend socketMsg ->
-            ( model, WSMessage.sendMessage socketMsg )
+            ( model, [ RawMessage socketMsg ] )
 
         WebsocketEventReceived eventDataStr ->
             case D.decodeString WSMessage.socketDecoder eventDataStr of
@@ -181,40 +213,40 @@ update msg model =
                     handleWsMessage model decodedMessage
 
                 Err e ->
-                    ( { model | decodingErrors = [ e ] ++ model.decodingErrors }, Cmd.none )
+                    ( { model | decodingErrors = [ e ] ++ model.decodingErrors }, [] )
 
         CreateRoom ->
-            ( model, WSMessage.createRoom )
+            ( model, [ Request WSMessage.CreateRoomRequest ] )
 
         JoinRoom ->
-            ( model, WSMessage.joinRoom model.tempRoomId )
+            ( model, [ Request (WSMessage.JoinRoomRequest model.tempRoomId) ] )
 
         TempRoomIdChanged roomId ->
-            ( { model | tempRoomId = roomId }, Cmd.none )
+            ( { model | tempRoomId = roomId }, [] )
 
         TempNameChanged name ->
-            ( { model | tempName = name }, Cmd.none )
+            ( { model | tempName = name }, [] )
 
         SubmitName ->
-            ( model, WSMessage.setPlayerName model.tempName )
+            ( model, [ Request (WSMessage.SetPlayerNameRequest model.tempName) ] )
 
         StartGame ->
             case model.roomId of
                 Just roomId ->
-                    ( model, WSMessage.initRoom roomId )
+                    ( model, [ Request (WSMessage.InitRoomRequest roomId) ] )
 
                 Nothing ->
-                    ( model, Cmd.none )
+                    ( model, [] )
 
         BidChanged bid ->
-            ( { model | tempBid = Maybe.withDefault model.tempBid (String.toInt bid) }, Cmd.none )
+            ( { model | tempBid = Maybe.withDefault model.tempBid (String.toInt bid) }, [] )
 
         TakeGameAction gameAction ->
-            ( model, WSMessage.sendGameAction gameAction )
+            ( model, [ sendAction gameAction ] )
 
         CardSelected card ->
             if weAreTricking model then
-                ( model, WSMessage.sendGameAction (Play card) )
+                ( model, [ sendAction (Play card) ] )
 
             else
                 ( { model
@@ -229,18 +261,18 @@ update msg model =
                         else
                             Set.insert cardKey model.selectedCards
                   }
-                , Cmd.none
+                , []
                   -- cardAction model.gameState card
                 )
 
         DiscardSelected ->
             ( { model | selectedCards = Set.empty }
-            , WSMessage.sendGameAction (Discard (getSelectedCards model))
+            , [ sendAction (Discard (getSelectedCards model)) ]
             )
 
         PassSelected ->
             ( { model | selectedCards = Set.empty }
-            , WSMessage.sendGameAction (PassCards (getSelectedCards model))
+            , [ sendAction (PassCards (getSelectedCards model)) ]
             )
 
         ToggleModal m ->
@@ -256,8 +288,13 @@ update msg model =
                     else
                         Dict.insert modalId True model.modals
               }
-            , Cmd.none
+            , []
             )
+
+
+sendAction : GameAction -> Outgoing
+sendAction =
+    WSMessage.GameActionRequest >> Request
 
 
 weAreTricking : Model -> Bool
@@ -303,39 +340,39 @@ cardAction gameState card =
                 WSMessage.sendGameAction (Discard [ card ])
 
 
-handleWsMessage : Model -> WSMessage.WSMessage -> ( Model, Cmd Msg )
+handleWsMessage : Model -> WSMessage.WSMessage -> ( Model, List Outgoing )
 handleWsMessage model wsMsg =
     case wsMsg of
         WSMessage.IdentifyConnection connId ->
             if model.debugMode then
-                ( model, Cmd.none )
+                ( model, [] )
 
             else
-                ( { model | connId = Just connId }, Cmd.none )
+                ( { model | connId = Just connId }, [] )
 
         WSMessage.PlayerNameChanged connId name ->
-            ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, Cmd.none )
+            ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, [] )
 
         WSMessage.PlayerJoinedRoom connId name ->
-            ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, Cmd.none )
+            ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, [] )
 
         WSMessage.JoinedRoomResponse roomId playerNamesById ->
-            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, lastErrorMsg = Nothing }, Cmd.none )
+            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, lastErrorMsg = Nothing }, [] )
 
         WSMessage.CreateRoomResponse roomId ->
-            ( { model | roomId = Just roomId , lastErrorMsg = Nothing}, Cmd.none )
+            ( { model | roomId = Just roomId , lastErrorMsg = Nothing}, [] )
 
         WSMessage.State gameState ->
-            ( { model | gameState = Just gameState, lastErrorMsg = Nothing }, Cmd.none )
+            ( { model | gameState = Just gameState, lastErrorMsg = Nothing }, [] )
 
         WSMessage.ErrorResponse err ->
-            ( { model | lastErrorMsg = Just err }, Cmd.none )
+            ( { model | lastErrorMsg = Just err }, [] )
 
         WSMessage.SessionToken token ->
             withSession model (Session.greeted token model.session)
 
         WSMessage.Resumed snapshot ->
-            ( restore snapshot model, Cmd.none )
+            ( restore snapshot model, [] )
 
         WSMessage.ResumeRejected ->
             -- Nothing on screen survives, but the socket keeps its new id.
@@ -346,22 +383,22 @@ handleWsMessage model wsMsg =
             withSession model (Session.takenOver model.session)
 
 
-withSession : Model -> ( Session, List Session.Effect ) -> ( Model, Cmd Msg )
+withSession : Model -> ( Session, List Session.Effect ) -> ( Model, List Outgoing )
 withSession model ( session, effects ) =
-    ( { model | session = session }, Cmd.batch (List.map perform effects) )
+    ( { model | session = session }, List.map fromSessionEffect effects )
 
 
-perform : Session.Effect -> Cmd Msg
-perform effect =
+fromSessionEffect : Session.Effect -> Outgoing
+fromSessionEffect effect =
     case effect of
         Session.SendResume resume ->
-            WSMessage.sendResume resume
+            Request (WSMessage.ResumeRequest resume)
 
         Session.StoreToken token ->
-            storeToken token
+            SaveToken token
 
         Session.Disconnect ->
-            disconnect ()
+            CloseSocket
 
 
 restore : WSMessage.Snapshot -> Model -> Model
