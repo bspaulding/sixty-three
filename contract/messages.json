@@ -128,9 +128,53 @@
           "trick": {"takenBy": "PlayerTwo", "trickPoints": 40}
         }
       }
-    }
+    },
+    "sessionToken": {"type": "SessionToken", "payload": "secret-1"},
+    "resumedInGame": {
+      "type": "Resumed",
+      "payload": {
+        "connId": "conn-1",
+        "roomId": "abcd",
+        "playerNamesById": {"conn-1": "Ada", "conn-2": "Grace"},
+        "state": {
+          "dealer": "PlayerFour",
+          "currentBid": ["PlayerTwo", 30],
+          "bidPassed": [],
+          "hands": [],
+          "kitty": [],
+          "tricks": [
+            [
+              ["PlayerOne", {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}],
+              ["PlayerTwo", {"tag": "FaceCard", "contents": ["Spades", "King"]}],
+              ["PlayerThree", {"tag": "FaceCard", "contents": ["Hearts", "Two"]}],
+              ["PlayerFour", {"tag": "Joker"}]
+            ]
+          ],
+          "playerInControl": "PlayerTwo",
+          "firstCardPlayed": null,
+          "cardsInPlay": [],
+          "discarded": [],
+          "trump": "Spades",
+          "previousRounds": [],
+          "playersByConnId": {},
+          "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
+          "summary": {
+            "teamScores": [0, 0],
+            "gameOver": false,
+            "trick": {"takenBy": "PlayerTwo", "trickPoints": 40}
+          }
+        }
+      }
+    },
+    "resumedBeforeRoom": {
+      "type": "Resumed",
+      "payload": {"connId": "conn-1", "roomId": null, "playerNamesById": {"conn-1": "Ada"}, "state": null}
+    },
+    "resumeRejected": {"type": "ResumeRejected"},
+    "sessionTakenOver": {"type": "SessionTakenOver"}
   },
   "clientRequests": {
+    "resume": {"type": "Resume", "payload": {"token": "secret-1", "tabId": "tab-1", "reconnect": true}},
     "createRoom": {"type": "CreateRoom"},
     "joinRoom": {"type": "JoinRoom", "payload": "abcd"},
     "setPlayerName": {"type": "SetPlayerName", "payload": "Ada"},

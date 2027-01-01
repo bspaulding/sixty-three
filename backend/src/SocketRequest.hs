@@ -4,6 +4,7 @@ module SocketRequest where
 
 import Data.Aeson
 import GHC.Generics
+import Token
 
 data SocketRequest a
   = CreateRoom
@@ -11,7 +12,23 @@ data SocketRequest a
   | SetPlayerName String
   | InitRoom String
   | GameAction a
+  | Resume ResumeRequest
   deriving (Eq, Generic, Show)
+
+-- | Asks to take over the connection that the token was issued to.
+data ResumeRequest = ResumeRequest
+  { token :: Token,
+    -- | Identifies the page, which keeps it across its own reconnects.
+    tabId :: String,
+    -- | False for a newly loaded page, which always wins. True for a page that
+    -- has lost its socket, which must not win back a seat another page took.
+    reconnect :: Bool
+  }
+  deriving (Eq, Generic, Show)
+
+instance ToJSON ResumeRequest
+
+instance FromJSON ResumeRequest
 
 options :: Options
 options =

@@ -17,6 +17,7 @@ import SocketRequest
 import SocketResponse
 import System.Random (mkStdGen)
 import Test.Hspec
+import Token
 
 data Contract = Contract
   { serverMessages :: Map.Map String Value,
@@ -60,7 +61,12 @@ expectedMessages =
       ("playerNameChanged", PlayerNameChanged "conn-1" "Ada"),
       ("stateNewGame", State initialGameState),
       ("stateMidRound", State midRoundState),
-      ("stateTrickTaken", State trickTakenState)
+      ("stateTrickTaken", State trickTakenState),
+      ("sessionToken", SessionToken (Token "secret-1")),
+      ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just trickTakenState))),
+      ("resumedBeforeRoom", Resumed (Snapshot "conn-1" Nothing (Map.fromList [("conn-1", "Ada")]) Nothing)),
+      ("resumeRejected", ResumeRejected),
+      ("sessionTakenOver", SessionTakenOver)
     ]
 
 midRoundState :: GameState
@@ -113,7 +119,8 @@ trickTakenState =
 expectedRequests :: Map.Map String (SocketRequest GameAction)
 expectedRequests =
   Map.fromList
-    [ ("createRoom", CreateRoom),
+    [ ("resume", Resume (ResumeRequest (Token "secret-1") "tab-1" True)),
+      ("createRoom", CreateRoom),
       ("joinRoom", JoinRoom "abcd"),
       ("setPlayerName", SetPlayerName "Ada"),
       ("initRoom", InitRoom "abcd"),

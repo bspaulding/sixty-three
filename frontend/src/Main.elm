@@ -13,6 +13,7 @@ import Html.Events exposing (..)
 import Json.Decode as D
 import Maybe
 import Modal exposing (Modal(..))
+import Session exposing (Session, Status(..))
 import Set exposing (Set)
 import String
 import Suit exposing (Suit(..))
@@ -25,6 +26,17 @@ import WSMessage
 
 
 port receiveMessage : (String -> msg) -> Sub msg
+
+
+port socketClosed : (() -> msg) -> Sub msg
+
+
+port storeToken : String -> Cmd msg
+
+
+{-| Closes the socket without reconnecting.
+-}
+port disconnect : () -> Cmd msg
 
 
 
@@ -50,6 +62,7 @@ type alias Model =
     , decodingErrors : List D.Error
     , debugMode : Bool
     , modals : Dict.Dict String Bool
+    , session : Session
     }
 
 
@@ -66,6 +79,7 @@ defaultInitState =
     , decodingErrors = []
     , debugMode = False
     , modals = Dict.empty
+    , session = Session.connected
     }
 
 
@@ -113,13 +127,14 @@ midGameInitState =
                 }
             }
     , debugMode = True
+    , session = Session.connected
     }
 
 
-init : ( Model, Cmd Msg )
-init =
+init : Session.Flags -> ( Model, Cmd Msg )
+init flags =
     ( --midGameInitState
-      defaultInitState
+      { defaultInitState | session = Session.init flags }
     , Cmd.none
     )
 
@@ -144,6 +159,7 @@ type Msg
     | DiscardSelected
     | PassSelected
     | ToggleModal Modal
+    | SocketClosed
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -151,6 +167,9 @@ update msg model =
     case msg of
         NoOp ->
             ( model, Cmd.none )
+
+        SocketClosed ->
+            ( { model | session = Session.socketClosed model.session }, Cmd.none )
 
         WebsocketSend socketMsg ->
             ( model, WSMessage.sendMessage socketMsg )
@@ -300,7 +319,7 @@ handleWsMessage model wsMsg =
             ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, Cmd.none )
 
         WSMessage.JoinedRoomResponse roomId playerNamesById ->
-            ( { model | roomId = Just roomId, playersById = playerNamesById |> Dict.toList |> List.map (\( connId, name ) -> ( connId, Player connId name )) |> Dict.fromList , lastErrorMsg = Nothing}, Cmd.none )
+            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, lastErrorMsg = Nothing }, Cmd.none )
 
         WSMessage.CreateRoomResponse roomId ->
             ( { model | roomId = Just roomId , lastErrorMsg = Nothing}, Cmd.none )
@@ -311,13 +330,89 @@ handleWsMessage model wsMsg =
         WSMessage.ErrorResponse err ->
             ( { model | lastErrorMsg = Just err }, Cmd.none )
 
+        WSMessage.SessionToken token ->
+            withSession model (Session.greeted token model.session)
+
+        WSMessage.Resumed snapshot ->
+            ( restore snapshot model, Cmd.none )
+
+        WSMessage.ResumeRejected ->
+            -- Nothing on screen survives, but the socket keeps its new id.
+            withSession { defaultInitState | connId = model.connId }
+                (Session.rejected model.session)
+
+        WSMessage.SessionTakenOver ->
+            withSession model (Session.takenOver model.session)
+
+
+withSession : Model -> ( Session, List Session.Effect ) -> ( Model, Cmd Msg )
+withSession model ( session, effects ) =
+    ( { model | session = session }, Cmd.batch (List.map perform effects) )
+
+
+perform : Session.Effect -> Cmd Msg
+perform effect =
+    case effect of
+        Session.SendResume resume ->
+            WSMessage.sendResume resume
+
+        Session.StoreToken token ->
+            storeToken token
+
+        Session.Disconnect ->
+            disconnect ()
+
+
+restore : WSMessage.Snapshot -> Model -> Model
+restore snapshot model =
+    { model
+        | connId = Just snapshot.connId
+        , roomId = snapshot.roomId
+        , playersById = playersFromNames snapshot.playerNamesById
+        , gameState = snapshot.state
+        , selectedCards = Set.empty
+        , lastErrorMsg = Nothing
+        , session = Session.resumed model.session
+    }
+
+
+playersFromNames : Dict.Dict WSMessage.ConnId String -> Dict.Dict WSMessage.ConnId Player
+playersFromNames =
+    Dict.map Player
+
 
 
 ---- VIEW ----
 
 
+{-| The controls are only offered while they would reach the player's seat.
+-}
 view : Model -> Html Msg
 view model =
+    case model.session.status of
+        Connected ->
+            screenView model
+
+        Connecting ->
+            statusView "Connecting..."
+
+        Resuming ->
+            statusView "Rejoining..."
+
+        Reconnecting ->
+            statusView "Connection lost. Reconnecting..."
+
+        TakenOver ->
+            statusView "This game was opened in another tab or window. Reload to play here."
+
+
+statusView : String -> Html msg
+statusView message =
+    div [ class "connection-status" ] [ text message ]
+
+
+screenView : Model -> Html Msg
+screenView model =
     div []
         [ case model.lastErrorMsg of
             Nothing ->
@@ -756,18 +851,21 @@ roomDescription roomId model =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    receiveMessage WebsocketEventReceived
+    Sub.batch
+        [ receiveMessage WebsocketEventReceived
+        , socketClosed (\_ -> SocketClosed)
+        ]
 
 
 
 ---- PROGRAM ----
 
 
-main : Program () Model Msg
+main : Program Session.Flags Model Msg
 main =
     Browser.element
         { view = view
-        , init = \_ -> init
+        , init = init
         , update = update
         , subscriptions = subscriptions
         }

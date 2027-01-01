@@ -6,9 +6,10 @@ module ServerSpec (spec) where
 
 import Control.Concurrent (newEmptyMVar, newMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, catch, throwIO, try)
-import Control.Monad (replicateM)
+import Control.Monad (replicateM, void)
 import Data.Aeson
 import Data.Aeson.Types (parseMaybe)
+import qualified Data.Map as Map
 import qualified Data.Text as T
 import GameAction
 import Network.Wai (Application)
@@ -21,6 +22,7 @@ import SocketRequest
 import System.Random
 import System.Timeout (timeout)
 import Test.Hspec
+import Token
 
 -- | Runs the action against a freshly started server on a free port. The global
 -- generator is seeded so that runs are repeatable.
@@ -103,6 +105,33 @@ dealHands room conn = do
   send conn (InitRoom room)
   receiveType "State" conn >>= requireField "payload" >>= requireField "hands"
 
+-- | The connection id and secret token a new connection is sent.
+greeting :: WS.Connection -> IO (String, String)
+greeting conn = do
+  connId <- receiveType "IdentifyConnection" conn >>= requireField "payload"
+  token <- receiveType "SessionToken" conn >>= requireField "payload"
+  pure (connId, token)
+
+resume :: Token -> String -> Bool -> String -> WS.Connection -> IO Value
+resume token tab again expected conn = do
+  send conn (Resume (ResumeRequest token tab again))
+  message <- receiveType expected conn
+  pure (maybe message id (field "payload" message))
+
+-- | A started game of four. The action gets the room, the creator's identity
+-- and connection, and the other players.
+withGame :: Port -> (String -> (String, Token) -> WS.Connection -> [WS.Connection] -> IO a) -> IO a
+withGame port action =
+  withClient port $ \creator ->
+    withClient port $ \b ->
+      withClient port $ \c ->
+        withClient port $ \d -> do
+          (creatorId, token) <- greeting creator
+          room <- createRoom creator
+          mapM_ (joinRoom room) [b, c, d]
+          _ <- dealHands room creator
+          action room (creatorId, Token token) creator [b, c, d]
+
 spec :: Spec
 spec = describe "app" $ do
   it "gives each new room a different id" $
@@ -118,6 +147,45 @@ spec = describe "app" $ do
 
   it "ends normally when a client closes the connection" $
     handlerFailureAfter closeCleanly `shouldReturn` Nothing
+
+  it "sends each connection its own secret token" $
+    withServer $ \port ->
+      withClient port $ \first ->
+        withClient port $ \second -> do
+          (firstId, firstToken) <- greeting first
+          (_, secondToken) <- greeting second
+          secondToken `shouldNotBe` firstToken
+          firstToken `shouldNotBe` firstId
+
+  it "gives a reloaded player their seat and the game back" $
+    withServer $ \port ->
+      withGame port $ \room (creatorId, token) creator others -> do
+        closeCleanly creator
+        withClient port $ \again -> do
+          snapshot <- resume token "tab-2" False "Resumed" again
+          requireField "connId" snapshot `shouldReturn` creatorId
+          requireField "roomId" snapshot `shouldReturn` room
+          state <- requireField "state" snapshot :: IO Value
+          seats <- requireField "playersByConnId" state :: IO (Map.Map String String)
+          Map.member creatorId seats `shouldBe` True
+          send again (SetPlayerName "Ada")
+          mapM_ (receiveType "PlayerNameChanged") (again : others)
+
+  it "hands the game to the newest tab" $
+    withServer $ \port ->
+      withGame port $ \room (_, token) creator _ ->
+        withClient port $ \newer -> do
+          _ <- resume token "tab-2" False "Resumed" newer
+          _ <- receiveType "SessionTakenOver" creator
+          closeCleanly creator
+          _ <- dealHands room newer
+          withClient port $ \older ->
+            void (resume token "tab-1" True "SessionTakenOver" older)
+
+  it "rejects an unknown token" $
+    withServer $ \port ->
+      withClient port $ \conn ->
+        void (resume (Token "bad") "tab" False "ResumeRejected" conn)
 
   it "deals each new game differently" $
     withServer $ \port ->

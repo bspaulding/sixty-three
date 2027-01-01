@@ -35,6 +35,7 @@ dependencies:
 - wai-app-static
 - uuid
 - aeson
+- entropy
 
 ghc-options:
 - -Wall

@@ -98,6 +98,25 @@ expectedMessages =
     , ( "stateNewGame", State newGameState )
     , ( "stateMidRound", State midRoundState )
     , ( "stateTrickTaken", State trickTakenState )
+    , ( "sessionToken", SessionToken "secret-1" )
+    , ( "resumedInGame"
+      , Resumed
+            { connId = "conn-1"
+            , roomId = Just "abcd"
+            , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ), ( "conn-2", "Grace" ) ]
+            , state = Just trickTakenState
+            }
+      )
+    , ( "resumedBeforeRoom"
+      , Resumed
+            { connId = "conn-1"
+            , roomId = Nothing
+            , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ) ]
+            , state = Nothing
+            }
+      )
+    , ( "resumeRejected", ResumeRejected )
+    , ( "sessionTakenOver", SessionTakenOver )
     ]
 
 
@@ -167,7 +186,8 @@ trickTakenState =
 
 expectedRequests : List ( String, Request )
 expectedRequests =
-    [ ( "createRoom", CreateRoomRequest )
+    [ ( "resume", ResumeRequest { token = "secret-1", tabId = "tab-1", reconnect = True } )
+    , ( "createRoom", CreateRoomRequest )
     , ( "joinRoom", JoinRoomRequest "abcd" )
     , ( "setPlayerName", SetPlayerNameRequest "Ada" )
     , ( "initRoom", InitRoomRequest "abcd" )
