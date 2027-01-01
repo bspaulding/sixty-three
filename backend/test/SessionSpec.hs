@@ -6,6 +6,7 @@ module SessionSpec (spec) where
 
 import Data.List (isInfixOf)
 import qualified Data.Map as Map
+import Seat
 import ServerState
 import SocketRequest
 import SocketResponse
@@ -33,7 +34,7 @@ testInitializer _ = Right . TestState
 request :: SocketId -> SocketRequest () -> Server -> (Server, Sent)
 request = handleRequest testGame (mkStdGen 1)
   where
-    testGame = Game testReducer testInitializer TestView (\_ _ -> True)
+    testGame = Game testReducer testInitializer TestView (\_ _ -> True) 4
 
 sending :: SocketId -> SocketRequest () -> Server -> Server
 sending sid r = fst . request sid r
@@ -93,7 +94,8 @@ spec = describe "sessions" $ do
                          snapshotRoomId = Just "lcbg",
                          snapshotPlayerNames = bothNames,
                          snapshotState = TestView "ada" <$> getStateInRoom "lcbg" (serverState started),
-                         snapshotDeparted = []
+                         snapshotDeparted = [],
+                         snapshotSeats = [PersonSeat "ada", PersonSeat "grace", FreeSeat, FreeSeat]
                        }
                  ]
 
@@ -112,7 +114,7 @@ spec = describe "sessions" $ do
     let named = sending "ada" (SetPlayerName "Ada") (open "ada" newServerStateWS)
     let outputs = snd (request "new" (resumeFrom "ada" "tab" False) (open "new" (disconnect "ada" named)))
     to "new" outputs
-      `shouldBe` [Resumed (Snapshot "ada" Nothing (Map.fromList [("ada", "Ada")]) Nothing [])]
+      `shouldBe` [Resumed (Snapshot "ada" Nothing (Map.fromList [("ada", "Ada")]) Nothing [] [])]
 
   it "forgets a visitor who leaves with nothing to come back to" $ do
     let gone = open "new" (disconnect "ada" (open "ada" newServerStateWS))
@@ -134,7 +136,7 @@ spec = describe "sessions" $ do
     getRoomConnIds "lcbg" (serverState resumed)
       `shouldBe` getRoomConnIds "lcbg" (serverState lobbyOfTwo)
     let outputs = snd (request "new" (InitRoom "lcbg") resumed)
-    to "new" outputs `shouldBe` [State (TestView "ada" (TestState ["grace", "ada"]))]
+    to "new" outputs `shouldBe` [State (TestView "ada" (TestState ["ada", "grace"]))]
 
   it "counts a rejoined player as still in their room" $ do
     let resumed = sending "new" (resumeFrom "ada" "tab" False) reloaded

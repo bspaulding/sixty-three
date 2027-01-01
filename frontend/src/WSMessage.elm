@@ -32,6 +32,23 @@ type WSMessage
     | SessionTakenOver
     | PlayerLeftRoom ConnId (List Departure)
     | LeftRoom
+    | SeatsChanged (List Seat)
+
+
+{-| Who is in one place at the table.
+-}
+type Seat
+    = FreeSeat
+    | PersonSeat ConnId
+
+
+{-| Two seats of a room to exchange, numbered from one.
+-}
+type alias Swap =
+    { roomCode : RoomId
+    , seat : Int
+    , otherSeat : Int
+    }
 
 
 {-| A player who gave up their seat, by the name they had then.
@@ -56,6 +73,9 @@ type alias Snapshot =
     , playerNamesById : Dict.Dict ConnId String
     , state : Maybe GameState.GameState
     , departed : List Departure
+
+    -- Empty outside a room.
+    , seats : List Seat
     }
 
 
@@ -68,12 +88,31 @@ type alias Resume =
 
 snapshotDecoder : D.Decoder Snapshot
 snapshotDecoder =
-    D.map5 Snapshot
+    D.map6 Snapshot
         (D.field "connId" D.string)
         (D.field "roomId" (D.nullable D.string))
         (D.field "playerNamesById" (D.dict D.string))
         (D.field "state" (D.nullable GameState.decode))
         (D.field "departed" departuresDecoder)
+        (D.field "seats" seatsDecoder)
+
+
+seatsDecoder : D.Decoder (List Seat)
+seatsDecoder =
+    D.list (D.field "type" D.string |> D.andThen seatDecoder)
+
+
+seatDecoder : String -> D.Decoder Seat
+seatDecoder type_ =
+    case type_ of
+        "Free" ->
+            D.succeed FreeSeat
+
+        "Person" ->
+            D.map PersonSeat (D.field "connId" D.string)
+
+        _ ->
+            D.fail <| "Unknown seat type '" ++ type_ ++ "'"
 
 
 departuresDecoder : D.Decoder (List Departure)
@@ -139,6 +178,9 @@ wsMessageDecoder type_ =
         "LeftRoom" ->
             D.succeed LeftRoom
 
+        "SeatsChanged" ->
+            D.map SeatsChanged (D.field "seats" seatsDecoder)
+
         _ ->
             D.fail <| "Unknown message type '" ++ type_ ++ "'"
 
@@ -149,6 +191,7 @@ type Request
     | SetPlayerNameRequest String
     | InitRoomRequest RoomId
     | LeaveRoomRequest RoomId
+    | SwapSeatsRequest Swap
     | GameActionRequest GameAction
     | ResumeRequest Resume
 
@@ -171,11 +214,23 @@ encodeRequest request =
         LeaveRoomRequest roomId ->
             tagged "LeaveRoom" (E.string roomId)
 
+        SwapSeatsRequest swap ->
+            tagged "SwapSeats" (encodeSwap swap)
+
         GameActionRequest action ->
             tagged "GameAction" (GameAction.encode action)
 
         ResumeRequest resume_ ->
             tagged "Resume" (encodeResume resume_)
+
+
+encodeSwap : Swap -> E.Value
+encodeSwap swap =
+    E.object
+        [ ( "roomCode", E.string swap.roomCode )
+        , ( "seat", E.int swap.seat )
+        , ( "otherSeat", E.int swap.otherSeat )
+        ]
 
 
 encodeResume : Resume -> E.Value

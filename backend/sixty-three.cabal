@@ -34,6 +34,7 @@ library
       Player
       PlayerView
       Run
+      Seat
       Server
       ServerState
       Shuffle
@@ -104,6 +105,7 @@ test-suite sixty-three-test
       LeaveSpec
       PlayerViewSpec
       ReducerSafeConnsSpec
+      SeatsSpec
       ServerSpec
       ServerStateSpec
       SessionSpec

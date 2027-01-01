@@ -15,6 +15,7 @@ import GameAction
 import GameState
 import Player
 import PlayerView
+import Seat
 import SocketRequest
 import SocketResponse
 import System.Random (mkStdGen)
@@ -67,15 +68,19 @@ expectedMessages =
       ("stateRoundOver", State (viewFor "conn-1" roundOverState)),
       ("stateGameWon", State (viewFor "conn-1" gameWonState)),
       ("sessionToken", SessionToken (Token "secret-1")),
-      ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just (viewFor "conn-1" trickTakenState)) [])),
-      ("resumedBeforeRoom", Resumed (Snapshot "conn-1" Nothing (Map.fromList [("conn-1", "Ada")]) Nothing [])),
+      ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just (viewFor "conn-1" trickTakenState)) [] twoSeated)),
+      ("resumedBeforeRoom", Resumed (Snapshot "conn-1" Nothing (Map.fromList [("conn-1", "Ada")]) Nothing [] [])),
       ("resumeRejected", ResumeRejected),
       ("sessionTakenOver", SessionTakenOver),
       ("playerLeftRoom", PlayerLeftRoom "conn-2" []),
       ("playerLeftGame", PlayerLeftRoom "conn-2" [Departure "conn-2" "Grace"]),
-      ("resumedInFrozenGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada")]) Nothing [Departure "conn-2" "Grace"])),
-      ("leftRoom", LeftRoom)
+      ("resumedInFrozenGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada")]) Nothing [Departure "conn-2" "Grace"] [PersonSeat "conn-1", FreeSeat, FreeSeat, FreeSeat])),
+      ("leftRoom", LeftRoom),
+      ("seatsChanged", SeatsChanged twoSeated)
     ]
+
+twoSeated :: [Seat]
+twoSeated = [PersonSeat "conn-1", PersonSeat "conn-2", FreeSeat, FreeSeat]
 
 -- | Both teams passed 200 in the same round, teams two/four by more, and
 -- PlayerTwo has agreed to play again.
@@ -153,6 +158,7 @@ expectedRequests =
       ("setPlayerName", SetPlayerName "Ada"),
       ("initRoom", InitRoom "abcd"),
       ("leaveRoom", LeaveRoom "abcd"),
+      ("swapSeats", SwapSeats (SwapRequest "abcd" 2 3)),
       ("deal", GameAction Deal),
       ("bidPass", GameAction BidPass),
       ("bid", GameAction (Bid 25)),

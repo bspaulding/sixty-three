@@ -1,6 +1,7 @@
 module ServerStateSpec (spec) where
 
 import qualified Data.Map as Map
+import Seat
 import ServerState
 import SocketRequest
 import SocketResponse
@@ -38,12 +39,17 @@ testGame =
     { gameReducer = testReducer,
       gameInitializer = testInitializer,
       gameView = TestView,
-      gameHasSeat = \connId -> elem connId . connIds
+      gameHasSeat = \connId -> elem connId . connIds,
+      gameSeatCount = 4
     }
 
 -- | A server with the given connections, using () in place of a websocket.
 serverWith :: [ConnId] -> ServerStateWS () TestState
 serverWith = foldl (\server connId -> connect (connId, ()) server) newServerStateWS
+
+-- | A server holding one room, its seats set out, with nobody in it yet.
+seatedRoom :: RoomId -> ServerState a
+seatedRoom roomId = setSeats roomId (freeSeats 4) newServerState
 
 -- | Applies a change to the part of the server that does not hold connections.
 onServerState :: (ServerState a -> ServerState a) -> ServerStateWS conn a -> ServerStateWS conn a
@@ -110,7 +116,11 @@ spec = do
         getRoomId connId <$> state `shouldBe` Right (Just "lcbg")
 
         let msgs = snd <$> result
-        msgs `shouldBe` Right [(connId, SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown")]))]
+        msgs
+          `shouldBe` Right
+            [ (connId, SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown")])),
+              (connId, SocketResponse.SeatsChanged [PersonSeat connId, FreeSeat, FreeSeat, FreeSeat])
+            ]
 
       -- The generator for seed 1 draws "lcbg" first.
       let firstId = fst (makeRoomId g)
@@ -172,24 +182,27 @@ spec = do
         reducer inRoom connId (SocketRequest.JoinRoom "nope") `shouldBe` refused
 
       -- A double-clicked Create sends the same request twice.
-      let alone = moveClientToRoom "wxyz" connId newServerState
+      let alone = moveClientToRoom "wxyz" connId (seatedRoom "wxyz")
+      let seatsOf = SocketResponse.SeatsChanged . getSeats "wxyz"
       let createAgain initialState = reducer initialState connId SocketRequest.CreateRoom
 
       it "is answered again on creating while alone in a room with no game" $
         createAgain alone
-          `shouldBe` Right (alone, [(connId, SocketResponse.JoinedRoom "wxyz" (Map.fromList [(connId, "Unknown")]))])
+          `shouldBe` Right
+            (alone, [(connId, SocketResponse.JoinedRoom "wxyz" (Map.fromList [(connId, "Unknown")])), (connId, seatsOf alone)])
 
       it "cannot create another once their room has a game, even alone" $ do
         let playing = setStateInRoom "wxyz" (TestState "updated" [connId]) alone
         createAgain playing `shouldBe` refused
 
       -- A double-clicked Join sends the same request twice.
-      let both = moveClientToRoom "lcbg" connId (moveClientToRoom "lcbg" "creator" newServerState)
+      let both = moveClientToRoom "lcbg" connId (moveClientToRoom "lcbg" "creator" (seatedRoom "lcbg"))
       let joinAgain initialState = reducer initialState connId (SocketRequest.JoinRoom "LCBG")
       let joined = SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown"), ("creator", "Unknown")])
 
       it "is answered again on joining the room they are in, changing nothing" $
-        joinAgain both `shouldBe` Right (both, [(connId, joined)])
+        joinAgain both
+          `shouldBe` Right (both, [(connId, joined), (connId, SocketResponse.SeatsChanged (getSeats "lcbg" both))])
 
       it "is sent the game again on joining the room they are in" $ do
         let playing = TestState "updated" [connId, "creator"]
@@ -252,7 +265,7 @@ spec = do
 
     describe "InitRoom" $ do
       it "runs the initializer and updates the room state" $ do
-        let initialState = moveClientToRoom roomId connId newServerState
+        let initialState = moveClientToRoom roomId connId (seatedRoom roomId)
         let result = reducer initialState connId (InitRoom roomId)
         let expectedState = testInitializer g [connId]
         (getStateInRoom roomId . fst <$> result) `shouldBe` Just <$> expectedState
@@ -263,7 +276,7 @@ spec = do
               { gameInitializer = \gen ids ->
                   if length ids < 2 then Left "not enough players" else testInitializer gen ids
               }
-      let alone = moveClientToRoom roomId connId newServerState
+      let alone = moveClientToRoom roomId connId (seatedRoom roomId)
       let initWith game state = serverStateReducer game g state connId (InitRoom roomId)
 
       it "forwards initializer error" $
@@ -272,7 +285,7 @@ spec = do
       it "can be tried again after the initializer fails" $ do
         let joined = moveClientToRoom roomId "other" alone
         (getStateInRoom roomId . fst <$> initWith needsTwo joined)
-          `shouldBe` Right (Just (initialRoomState ["other", connId]))
+          `shouldBe` Right (Just (initialRoomState [connId, "other"]))
 
       it "does not restart a game that the room already has" $ do
         let playing = setStateInRoom roomId (TestState "updated" [connId]) alone

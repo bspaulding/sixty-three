@@ -4,6 +4,7 @@
 module LeaveSpec (spec) where
 
 import qualified Data.Map as Map
+import Seat
 import ServerState
 import SocketRequest
 import SocketResponse
@@ -29,7 +30,8 @@ testGame =
     { gameReducer = \state _ () -> Right state,
       gameInitializer = \_ -> Right . TestState,
       gameView = TestView,
-      gameHasSeat = \connId (TestState players) -> connId `elem` players
+      gameHasSeat = \connId (TestState players) -> connId `elem` players,
+      gameSeatCount = 4
     }
 
 request :: SocketId -> SocketRequest () -> Server -> (Server, Sent)
@@ -114,7 +116,8 @@ spec = describe "leaving a room" $ do
 
     it "tells the leaver, and those still there" $ do
       to "ada" outputs `shouldBe` [LeftRoom]
-      to "grace" outputs `shouldBe` [PlayerLeftRoom "ada" []]
+      to "grace" outputs
+        `shouldBe` [PlayerLeftRoom "ada" [], SeatsChanged [FreeSeat, PersonSeat "grace", FreeSeat, FreeSeat]]
 
     it "keeps the leaver's name" $
       playerName "ada" (serverState left) `shouldBe` "Ada"
@@ -139,7 +142,7 @@ spec = describe "leaving a room" $ do
       to "joan" outputs `shouldBe` [LeftRoom]
       to "ada" outputs `shouldBe` [PlayerLeftRoom "joan" []]
       to "ada" (snd (request "ada" (GameAction ()) left))
-        `shouldBe` [State (TestView "ada" (TestState ["grace", "ada"]))]
+        `shouldBe` [State (TestView "ada" (TestState ["ada", "grace"]))]
 
   describe "a seated player, mid game" $ do
     let (left, outputs) = request "ada" leaving started

@@ -6,6 +6,7 @@ module SocketResponse where
 import Data.Aeson
 import qualified Data.Map as Map
 import GHC.Generics
+import Seat
 import Token
 
 data SocketResponse a
@@ -24,6 +25,8 @@ data SocketResponse a
     PlayerLeftRoom {connId :: String, departed :: [Departure]}
   | -- | The receiver is out of the room it asked to leave.
     LeftRoom
+  | -- | Who is in each seat of the receiver's room, in seat order.
+    SeatsChanged {seats :: [Seat]}
   deriving (Eq, Generic, Show)
 
 -- | A player who gave up their seat, by the name they had then.
@@ -46,7 +49,9 @@ data Snapshot a = Snapshot
     snapshotRoomId :: Maybe String,
     snapshotPlayerNames :: Map.Map String String,
     snapshotState :: Maybe a,
-    snapshotDeparted :: [Departure]
+    snapshotDeparted :: [Departure],
+    -- | Empty outside a room.
+    snapshotSeats :: [Seat]
   }
   deriving (Eq, Show)
 
@@ -57,7 +62,8 @@ instance ToJSON a => ToJSON (Snapshot a) where
         "roomId" .= snapshotRoomId snapshot,
         "playerNamesById" .= snapshotPlayerNames snapshot,
         "state" .= snapshotState snapshot,
-        "departed" .= snapshotDeparted snapshot
+        "departed" .= snapshotDeparted snapshot,
+        "seats" .= snapshotSeats snapshot
       ]
 
 socketResponseToJSONOptions :: Options

@@ -10,7 +10,7 @@ import Network.Wai.Handler.Warp (runEnv)
 import PlayerView
 import Server
 import ServerState
-import SixtyThree (initializer, reducerSafeConns)
+import SixtyThree (initializer, players, reducerSafeConns)
 import System.Random (getStdGen)
 
 sixtyThree :: Game GameState GameAction PlayerView
@@ -19,7 +19,8 @@ sixtyThree =
     { gameReducer = reducerSafeConns,
       gameInitializer = initializer,
       gameView = viewFor,
-      gameHasSeat = \connId -> isJust . (`getPlayer` connId)
+      gameHasSeat = \connId -> isJust . (`getPlayer` connId),
+      gameSeatCount = length players
     }
 
 run :: RIO App ()

@@ -198,12 +198,13 @@
             "finishedRound": null
           }
         },
-        "departed": []
+        "departed": [],
+        "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Person", "connId": "conn-2"}, {"type": "Free"}, {"type": "Free"}]
       }
     },
     "resumedBeforeRoom": {
       "type": "Resumed",
-      "payload": {"connId": "conn-1", "roomId": null, "playerNamesById": {"conn-1": "Ada"}, "state": null, "departed": []}
+      "payload": {"connId": "conn-1", "roomId": null, "playerNamesById": {"conn-1": "Ada"}, "state": null, "departed": [], "seats": []}
     },
     "resumeRejected": {"type": "ResumeRejected"},
     "sessionTakenOver": {"type": "SessionTakenOver"},
@@ -211,9 +212,10 @@
     "playerLeftGame": {"type": "PlayerLeftRoom", "connId": "conn-2", "departed": [{"connId": "conn-2", "name": "Grace"}]},
     "resumedInFrozenGame": {
       "type": "Resumed",
-      "payload": {"connId": "conn-1", "roomId": "abcd", "playerNamesById": {"conn-1": "Ada"}, "state": null, "departed": [{"connId": "conn-2", "name": "Grace"}]}
+      "payload": {"connId": "conn-1", "roomId": "abcd", "playerNamesById": {"conn-1": "Ada"}, "state": null, "departed": [{"connId": "conn-2", "name": "Grace"}], "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Free"}, {"type": "Free"}, {"type": "Free"}]}
     },
-    "leftRoom": {"type": "LeftRoom"}
+    "leftRoom": {"type": "LeftRoom"},
+    "seatsChanged": {"type": "SeatsChanged", "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Person", "connId": "conn-2"}, {"type": "Free"}, {"type": "Free"}]}
   },
   "clientRequests": {
     "resume": {"type": "Resume", "payload": {"token": "secret-1", "tabId": "tab-1", "reconnect": true}},
@@ -222,6 +224,7 @@
     "setPlayerName": {"type": "SetPlayerName", "payload": "Ada"},
     "initRoom": {"type": "InitRoom", "payload": "abcd"},
     "leaveRoom": {"type": "LeaveRoom", "payload": "abcd"},
+    "swapSeats": {"type": "SwapSeats", "payload": {"roomCode": "abcd", "seat": 2, "otherSeat": 3}},
     "deal": {"type": "GameAction", "payload": {"type": "Deal", "payload": null}},
     "bidPass": {"type": "GameAction", "payload": {"type": "BidPass", "payload": null}},
     "bid": {"type": "GameAction", "payload": {"type": "Bid", "payload": 25}},

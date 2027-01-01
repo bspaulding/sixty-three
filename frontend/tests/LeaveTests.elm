@@ -225,6 +225,7 @@ othersLeaving =
                             , ( "playerNamesById", E.object [ ( "one", E.string "Ada" ) ] )
                             , ( "state", E.null )
                             , ( "departed", E.list departure [ ( "two", "Grace" ) ] )
+                            , ( "seats", E.list identity [] )
                             ]
                       )
                     ]

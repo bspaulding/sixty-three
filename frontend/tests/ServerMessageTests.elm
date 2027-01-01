@@ -106,6 +106,7 @@ resumed =
             , ( "playerNamesById", E.object [] )
             , ( "state", E.null )
             , ( "departed", E.list identity [] )
+            , ( "seats", E.list identity [] )
             ]
 
 

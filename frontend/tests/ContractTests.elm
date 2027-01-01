@@ -16,7 +16,7 @@ import Json.Decode as D
 import Suit exposing (Suit(..))
 import Team exposing (Team(..))
 import Test exposing (..)
-import WSMessage exposing (Request(..), WSMessage(..))
+import WSMessage exposing (Request(..), Seat(..), WSMessage(..))
 
 
 all : Test
@@ -109,6 +109,7 @@ expectedMessages =
             , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ), ( "conn-2", "Grace" ) ]
             , state = Just trickTakenState
             , departed = []
+            , seats = twoSeated
             }
       )
     , ( "resumedBeforeRoom"
@@ -118,6 +119,7 @@ expectedMessages =
             , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ) ]
             , state = Nothing
             , departed = []
+            , seats = []
             }
       )
     , ( "resumedInFrozenGame"
@@ -127,14 +129,21 @@ expectedMessages =
             , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ) ]
             , state = Nothing
             , departed = [ { connId = "conn-2", name = "Grace" } ]
+            , seats = [ PersonSeat "conn-1", FreeSeat, FreeSeat, FreeSeat ]
             }
       )
     , ( "playerLeftRoom", PlayerLeftRoom "conn-2" [] )
     , ( "playerLeftGame", PlayerLeftRoom "conn-2" [ { connId = "conn-2", name = "Grace" } ] )
     , ( "leftRoom", LeftRoom )
+    , ( "seatsChanged", SeatsChanged twoSeated )
     , ( "resumeRejected", ResumeRejected )
     , ( "sessionTakenOver", SessionTakenOver )
     ]
+
+
+twoSeated : List Seat
+twoSeated =
+    [ PersonSeat "conn-1", PersonSeat "conn-2", FreeSeat, FreeSeat ]
 
 
 newGameState : GameState
@@ -239,6 +248,7 @@ expectedRequests =
     , ( "setPlayerName", SetPlayerNameRequest "Ada" )
     , ( "initRoom", InitRoomRequest "abcd" )
     , ( "leaveRoom", LeaveRoomRequest "abcd" )
+    , ( "swapSeats", SwapSeatsRequest { roomCode = "abcd", seat = 2, otherSeat = 3 } )
     , ( "deal", GameActionRequest Deal )
     , ( "bidPass", GameActionRequest BidPass )
     , ( "bid", GameActionRequest (Bid 25) )
