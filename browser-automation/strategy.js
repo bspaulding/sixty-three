@@ -1,6 +1,8 @@
 // Pure card-playing decisions for the acceptance test bot.
 
 const HAND_SIZE = 6;
+// Cards each player is dealt; the rest go to the kitty.
+const DEALT_SIZE = 12;
 const SUITS = ["hearts", "diamonds", "clubs", "spades"];
 const OPPOSITE_SUIT = {
   hearts: "diamonds",
@@ -52,4 +54,10 @@ const chooseShedding = (trump, hand, partnerHand) => {
 // trick" and "follow a trump lead".
 const chooseCardToPlay = (trump, hand) => hand.find(isTrump(trump)) ?? hand[0];
 
-module.exports = { HAND_SIZE, randomSuit, chooseShedding, chooseCardToPlay };
+module.exports = {
+  HAND_SIZE,
+  DEALT_SIZE,
+  randomSuit,
+  chooseShedding,
+  chooseCardToPlay,
+};

@@ -4,6 +4,7 @@
 const playwright = require("playwright");
 const {
   HAND_SIZE,
+  DEALT_SIZE,
   randomSuit,
   chooseShedding,
   chooseCardToPlay,
@@ -55,12 +56,17 @@ const snapshot = (page) =>
       table: [...document.querySelectorAll(".cards-in-play .card img")].map(
         (el) => el.getAttribute("src")
       ),
+      taker: textsOf(".winning-player").join(""),
+      roundScores: textsOf(".round-scores tbody td").map(Number),
+      stillToConfirm: textsOf(".still-to-confirm").join(""),
     };
   });
 
 // The first marker found on the page tells us what the player is looking at.
 const PHASE_MARKERS = [
   ["gameOver", "Game is Over!"],
+  ["confirm", "Continue to the next hand"],
+  ["waitConfirm", "Waiting for the others to continue"],
   ["waitBid", "Waiting for a bid from"],
   ["bid", "Enter Bid:"],
   ["waitTrump", "waiting on trump to be selected"],
@@ -302,6 +308,7 @@ const MOVES = {
   pickTrump: pickTrumpMove,
   discard: discardMove,
   play: playMove,
+  confirm: confirmMove,
 };
 
 // Once nobody has cards left to shed, everyone must hold exactly six.
@@ -316,6 +323,99 @@ async function assertHandsAfterDiscarding(players) {
       `it holds ${views[bad].hand.length}`
     );
   }
+}
+
+// ---- Between rounds ----
+
+const snapshots = (players) =>
+  Promise.all(players.map((p) => snapshot(p.page)));
+
+const isRoundOnShow = (view) => view.roundScores.length > 0;
+
+// The table is turned to face its viewer, but holds the same cards for all.
+const lastTrickOf = (view) =>
+  JSON.stringify([[...view.table].sort(), view.taker, view.roundScores]);
+
+// All four must be shown the same last trick, who took it and what the round
+// was worth, and nothing may have been dealt.
+async function assertRoundOnShow(players) {
+  const views = await snapshots(players);
+  const bad = views.findIndex(
+    (view) =>
+      view.table.length !== PLAYER_NAMES.length ||
+      !view.taker.includes("takes the trick") ||
+      !isRoundOnShow(view) ||
+      view.hand.length > 0 ||
+      lastTrickOf(view) !== lastTrickOf(views[0])
+  );
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      "the last trick and the round's score, and no new hand",
+      "it shows something else"
+    );
+  }
+}
+
+// Every player who has not confirmed is named to all four, and no one else.
+async function assertAwaiting(players, names) {
+  const views = await snapshots(players);
+  const expected = `Still to confirm: ${names.join(", ")}`;
+  const sorted = (line) => line.split(/: |, /).sort().join();
+  const bad = views.findIndex(
+    (view) => sorted(view.stillToConfirm) !== sorted(expected)
+  );
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      `it to say "${expected}"`,
+      `it says "${views[bad].stillToConfirm}"`
+    );
+  }
+}
+
+async function assertNextHandDealt(players) {
+  const views = await snapshots(players);
+  const bad = views.findIndex(
+    (view) => isRoundOnShow(view) || view.hand.length !== DEALT_SIZE
+  );
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      `a new hand of ${DEALT_SIZE} once all four have confirmed`,
+      `it holds ${views[bad].hand.length}`
+    );
+  }
+}
+
+const unconfirmedNames = async (players) => {
+  const views = await snapshots(players);
+  return players
+    .filter((_player, seat) => phaseOf(views[seat]) === "confirm")
+    .map((p) => p.name);
+};
+
+function confirmMove({ page }) {
+  return move("confirmed the end of the round", () =>
+    page.click("#confirm-round")
+  );
+}
+
+// The checks that follow a move, given who was still to confirm before it.
+async function assertRoundBoundary(players, phase, pending) {
+  if (phase === "play") {
+    const views = await snapshots(players);
+    if (!views.some(isRoundOnShow)) return;
+    await assertRoundOnShow(players);
+    // A won game asks for no confirmation.
+    if (views.every((view) => view.winner === "")) {
+      await assertAwaiting(players, PLAYER_NAMES);
+    }
+  }
+  if (phase !== "confirm") return;
+  if (pending.length === 1) return assertNextHandDealt(players);
+  await assertRoundOnShow(players);
+  await assertAwaiting(players, await unconfirmedNames(players));
 }
 
 // Returns { kind: "waiting" | "moved" | "gameOver" }; failures are thrown.
@@ -333,6 +433,7 @@ async function nextMove(player, players) {
   }
 
   const { description, action } = await MOVES[phase](player, view, players);
+  const pending = await unconfirmedNames(players);
   await sendAndSync(player, players, description, action);
   console.log(`${player.name} ${description}`);
   await assertNoErrors(players);
@@ -350,8 +451,9 @@ async function nextMove(player, players) {
     );
   }
   if (phase === "discard") await assertHandsAfterDiscarding(players);
+  await assertRoundBoundary(players, phase, pending);
 
-  return { kind: "moved" };
+  return { kind: "moved", phase, pending: pending.length };
 }
 
 // ---- Tabs ----
@@ -455,6 +557,25 @@ const MID_TRICK_REJOINS = [
   { leave: openSecondTab, seat: 3 },
 ];
 
+// Each of these runs with one player confirmed and three still to, first for
+// the one who has and then for one who has not.
+const PAUSED_REJOINS = [
+  { leave: reload, phase: "waitConfirm" },
+  { leave: closeAndReopen, phase: "confirm" },
+  { leave: dropSocket, phase: "waitConfirm" },
+  { leave: openSecondTab, phase: "confirm" },
+];
+
+// Rejoining during the pause must restore the screen, the player's own
+// confirmation included, without dealing or forgetting anyone else's.
+async function rejoinPaused(players, { leave, phase }) {
+  const views = await snapshots(players);
+  const seat = views.findIndex((view) => phaseOf(view) === phase);
+  const updated = await rejoin(players, { leave, seat });
+  await assertRoundOnShow(updated);
+  return updated;
+}
+
 const isMidTrick = async ([{ page }]) => {
   const { table } = await snapshot(page);
   return table.length > 0 && table.length < PLAYER_NAMES.length;
@@ -488,21 +609,32 @@ async function assertBadTokenDiscarded(browser) {
 
 // ---- Game ----
 
-// Gives each player a turn, in order, running the next pending rejoin whenever
-// a trick is under way. Stops at the first failure.
+// Runs whichever rejoin check the latest move has set up, if any.
+async function runRejoins({ players, rejoins, paused }, outcome) {
+  if (outcome.kind !== "moved") return { players, rejoins, paused };
+  if (outcome.phase === "confirm" && outcome.pending === 4) {
+    const updated = await paused.reduce(
+      async (previous, check) => rejoinPaused(await previous, check),
+      players
+    );
+    return { players: updated, rejoins, paused: [] };
+  }
+  const [next, ...later] = rejoins;
+  if (next === undefined || !(await isMidTrick(players))) {
+    return { players, rejoins, paused };
+  }
+  return { players: await rejoin(players, next), rejoins: later, paused };
+}
+
+// Gives each player a turn, in order, checking rejoins between turns. Stops at
+// the first failure.
 const takeTurns = (game) =>
   PLAYER_NAMES.reduce(async (previous, _name, seat) => {
-    const { players, outcomes, rejoins } = await previous;
-    const outcome = await nextMove(players[seat], players);
-    const [next, ...later] = rejoins;
-    const due =
-      next !== undefined &&
-      outcome.kind === "moved" &&
-      (await isMidTrick(players));
+    const { outcomes, ...state } = await previous;
+    const outcome = await nextMove(state.players[seat], state.players);
     return {
-      players: due ? await rejoin(players, next) : players,
+      ...(await runRejoins(state, outcome)),
       outcomes: [...outcomes, outcome],
-      rejoins: due ? later : rejoins,
     };
   }, Promise.resolve({ ...game, outcomes: [] }));
 
@@ -546,18 +678,23 @@ async function assertFinalScores(players, outcomes) {
 
 // Plays until all four players see the game is over.
 async function playGame(game, moves = 0, lastMoveAt = Date.now()) {
-  const { players, outcomes, rejoins } = await takeTurns(game);
+  const { players, outcomes, rejoins, paused } = await takeTurns(game);
   await assertNoErrors(players);
 
   if (outcomes.every((outcome) => outcome.kind === "gameOver")) {
-    if (rejoins.length > 0) {
+    const unrun = rejoins.length + paused.length;
+    if (unrun > 0) {
       throw await failure(
         players,
         "every rejoin check to have run",
-        `${rejoins.length} never did`
+        `${unrun} never did`
       );
     }
-    return assertFinalScores(players, outcomes);
+    // The last trick stays alongside the result, even after rejoining.
+    await assertRoundOnShow(players);
+    const rejoined = await rejoin(players, { leave: reload, seat: 0 });
+    await assertRoundOnShow(rejoined);
+    return assertFinalScores(rejoined, outcomes);
   }
 
   const moved = outcomes.filter((outcome) => outcome.kind === "moved").length;
@@ -579,7 +716,7 @@ async function playGame(game, moves = 0, lastMoveAt = Date.now()) {
     await sleep(POLL_MS);
   }
   return playGame(
-    { players, rejoins },
+    { players, rejoins, paused },
     moves + moved,
     moved ? Date.now() : lastMoveAt
   );
@@ -645,7 +782,11 @@ async function runTest(browser) {
     host.page.click("#start-game")
   );
   await assertNoErrors(players);
-  return playGame({ players, rejoins: MID_TRICK_REJOINS });
+  return playGame({
+    players,
+    rejoins: MID_TRICK_REJOINS,
+    paused: PAUSED_REJOINS,
+  });
 }
 
 async function main() {
