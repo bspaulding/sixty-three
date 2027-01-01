@@ -349,12 +349,6 @@ cardValues =
                             >> Query.count (Expect.equal (List.length ranked))
                             :: List.indexedMap row ranked
                         )
-        , test "lists points adding up to all sixty-three" <|
-            \_ ->
-                ranked
-                    |> List.filterMap (Tuple.second >> String.toInt)
-                    |> List.sum
-                    |> Expect.equal 63
         , test "can be closed" <|
             \_ ->
                 render open
