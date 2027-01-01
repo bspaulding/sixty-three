@@ -1,5 +1,6 @@
-// Acceptance test: four bots play a full game through the browser UI, leaving
-// and rejoining along the way, then agree to play again.
+// Acceptance test: bots give up their seats for good, then four play a full
+// game through the browser UI, dropping out and rejoining along the way, and
+// agree to play again.
 // Exits 0 only if the game finishes, a new one starts and every invariant holds.
 const playwright = require("playwright");
 const {
@@ -177,8 +178,9 @@ const checkPrivacy = (connId, message) => {
   );
 };
 
-// Records the game messages a page receives, so that we can wait for the
-// server to answer a move instead of guessing with sleeps. Every message is
+// Records the messages a page receives, so that we can wait for the server to
+// answer a move instead of guessing with sleeps, and see that a page that left
+// a room hears no more of it. Every message is
 // also checked for cards its receiver may not see.
 function recordMessages(page) {
   const messages = [];
@@ -189,9 +191,7 @@ function recordMessages(page) {
       if (!message) return;
       connId = identityAfter(connId, message);
       checkPrivacy(connId, message);
-      if (["State", "ErrorResponse"].includes(message.type)) {
-        messages.push(message);
-      }
+      messages.push(message);
     });
   });
   return messages;
@@ -503,7 +503,187 @@ async function assertLateJoinerHasNoSeat(browser, roomId) {
   }
   await assertNoErrors([player]);
   console.log("a late joiner was offered no seat");
+  await leaveRoom(player);
+  console.log("the late joiner left");
   await player.context.close();
+}
+
+// ---- Leaving for good ----
+
+const countOf = (page, selector) => page.locator(selector).count();
+
+// On the screen that offers a room, and in none.
+const isOutOfRoom = async ({ page }) =>
+  (await countOf(page, "#create-room")) === 1 &&
+  (await countOf(page, "#room-id")) === 0 &&
+  (await countOf(page, ".card")) === 0;
+
+async function assertOutOfRoom(player, how) {
+  if (!(await eventually(() => isOutOfRoom(player)))) {
+    throw await failure(
+      [player],
+      `to be out of the room after it ${how}`,
+      "it is not"
+    );
+  }
+}
+
+// Asking to leave and then staying must change nothing.
+async function cancelLeaving(player) {
+  const before = await screenOf(player.page);
+  await player.page.click("#leave-game");
+  await player.page.click("#cancel-leave");
+  await assertRestored(player, before, "decided not to leave");
+}
+
+async function leaveRoom(player) {
+  await player.page.click("#leave-game");
+  await player.page.click("#confirm-leave");
+  await assertOutOfRoom(player, "left");
+}
+
+const CONTROLS = [
+  "#start-game",
+  "#enter-bid",
+  "#submit-bid",
+  "#pass-bid",
+  "#discard-cards",
+  "#confirm-round",
+  "#play-again",
+  ".card",
+];
+
+// Each is told who left, and offered nothing but leaving.
+async function assertFrozen(players, gone) {
+  const notice = `${gone} left the game, so it cannot continue.`;
+  await players.reduce(async (previous, player) => {
+    await previous;
+    if (!(await shows(player.page, notice))) {
+      throw await failure([player], `it to say "${notice}"`, "it does not");
+    }
+    const offered = await countOf(player.page, CONTROLS.join(", "));
+    const leave = await countOf(player.page, "#leave-game");
+    if (offered > 0 || leave !== 1) {
+      throw await failure(
+        [player],
+        "nothing to do but leave",
+        `it has ${offered} controls or cards of the game`
+      );
+    }
+  }, Promise.resolve());
+}
+
+async function enterRoom(player, roomId) {
+  await player.page.fill('input[name="room-id"]', roomId);
+  await player.page.click("#join-room");
+  await player.page.waitForSelector("#room-id");
+}
+
+async function createRoom(player) {
+  await player.page.click("#create-room");
+  return player.page.locator("#room-id").innerText();
+}
+
+const joinEach = (players, roomId) =>
+  players.reduce(async (previous, player) => {
+    await previous;
+    await enterRoom(player, roomId);
+  }, Promise.resolve());
+
+const newPlayers = (browser, names, roomId) =>
+  names.reduce(
+    async (previous, name) => [
+      ...(await previous),
+      (await joinPlayer(browser, name, roomId)).player,
+    ],
+    Promise.resolve([])
+  );
+
+// The first player starts, and all are dealt a new game.
+async function startGame(players) {
+  const [host] = players;
+  await sendAndSync(host, players, "started the game", () =>
+    host.page.click("#start-game")
+  );
+  await assertNoErrors(players);
+  await assertNewGame(players);
+}
+
+async function makeOneBid(players) {
+  const views = await snapshots(players);
+  const seat = views.findIndex((view) => phaseOf(view) === "bid");
+  if (seat < 0) {
+    throw await failure(players, "someone to have the bid", "nobody does");
+  }
+  await nextMove(players[seat], players);
+}
+
+async function assertLeavingBeforeStart(players, roomId) {
+  const [host, , , last] = players;
+  await cancelLeaving(last);
+  await leaveRoom(last);
+  const gone = await eventually(
+    async () => !(await snapshot(host.page)).text.includes(last.name)
+  );
+  if (!gone) {
+    throw await failure([host], `"${last.name}" to be gone`, "it is listed");
+  }
+  await enterRoom(last, roomId);
+  console.log(`${last.name} left before the start, and joined again`);
+}
+
+// One leaves a game under way. Both they and the three left behind must be able
+// to go on to a new game, and neither hears from the other again.
+async function assertLeaving(browser) {
+  const players = await joinPlayers(browser);
+  const [host, leaver, second, fourth] = players;
+  const roomId = await host.page.locator("#room-id").innerText();
+  await assertLeavingBeforeStart(players, roomId);
+  await startGame(players);
+  await makeOneBid(players);
+
+  await cancelLeaving(leaver);
+  await leaveRoom(leaver);
+  await assertFrozen([host, second, fourth], leaver.name);
+  await reload(host);
+  await leaver.page.reload();
+  await assertOutOfRoom(leaver, "left and reloaded");
+  console.log(`${leaver.name} left mid game, and stayed out after reloading`);
+
+  const heard = leaver.messages.length;
+  await leaveRoom(second);
+  await assertFrozen([host, fourth], `${leaver.name} and ${second.name}`);
+  if (leaver.messages.length !== heard) {
+    throw await failure(
+      [leaver],
+      "to hear no more of the room it left",
+      `it was sent ${JSON.stringify(leaver.messages.slice(heard))}`
+    );
+  }
+
+  await leaver.page.fill('input[name="room-id"]', roomId);
+  await leaver.page.click("#join-room");
+  if (!(await shows(leaver.page, "has ended because a player left"))) {
+    throw await failure([leaver], "not to get back in", "it was not refused");
+  }
+
+  const ownRoom = await createRoom(leaver);
+  const joiners = await newPlayers(browser, ["five", "six", "seven"], ownRoom);
+  await startGame([leaver, ...joiners]);
+  console.log(`${leaver.name} started a new game`);
+
+  await leaveRoom(host);
+  await leaveRoom(fourth);
+  const nextRoom = await createRoom(host);
+  await joinEach([second, fourth], nextRoom);
+  const [eighth] = await newPlayers(browser, ["eight"], nextRoom);
+  await startGame([host, second, fourth, eighth]);
+  await assertNoErrors([leaver, ...joiners]);
+  console.log("those left behind started a new game too");
+
+  await Promise.all(
+    [...players, ...joiners, eighth].map((p) => p.context.close())
+  );
 }
 
 // Returns { kind: "waiting" | "moved" | "gameOver" }; failures are thrown.
@@ -861,6 +1041,7 @@ const LOBBY_REJOINS = [
 
 async function runTest(browser) {
   await assertBadTokenDiscarded(browser);
+  await assertLeaving(browser);
   const players = await LOBBY_REJOINS.reduce(
     async (previous, check) => rejoin(await previous, check),
     joinPlayers(browser)

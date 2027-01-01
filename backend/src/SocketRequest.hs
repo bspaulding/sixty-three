@@ -11,6 +11,8 @@ data SocketRequest a
   | JoinRoom String
   | SetPlayerName String
   | InitRoom String
+  | -- | Gives up a seat in the named room for good.
+    LeaveRoom String
   | GameAction a
   | Resume ResumeRequest
   deriving (Eq, Generic, Show)

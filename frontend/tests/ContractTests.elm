@@ -108,6 +108,7 @@ expectedMessages =
             , roomId = Just "abcd"
             , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ), ( "conn-2", "Grace" ) ]
             , state = Just trickTakenState
+            , departed = []
             }
       )
     , ( "resumedBeforeRoom"
@@ -116,8 +117,21 @@ expectedMessages =
             , roomId = Nothing
             , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ) ]
             , state = Nothing
+            , departed = []
             }
       )
+    , ( "resumedInFrozenGame"
+      , Resumed
+            { connId = "conn-1"
+            , roomId = Just "abcd"
+            , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ) ]
+            , state = Nothing
+            , departed = [ { connId = "conn-2", name = "Grace" } ]
+            }
+      )
+    , ( "playerLeftRoom", PlayerLeftRoom "conn-2" [] )
+    , ( "playerLeftGame", PlayerLeftRoom "conn-2" [ { connId = "conn-2", name = "Grace" } ] )
+    , ( "leftRoom", LeftRoom )
     , ( "resumeRejected", ResumeRejected )
     , ( "sessionTakenOver", SessionTakenOver )
     ]
@@ -224,6 +238,7 @@ expectedRequests =
     , ( "joinRoom", JoinRoomRequest "abcd" )
     , ( "setPlayerName", SetPlayerNameRequest "Ada" )
     , ( "initRoom", InitRoomRequest "abcd" )
+    , ( "leaveRoom", LeaveRoomRequest "abcd" )
     , ( "deal", GameActionRequest Deal )
     , ( "bidPass", GameActionRequest BidPass )
     , ( "bid", GameActionRequest (Bid 25) )

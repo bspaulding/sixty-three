@@ -30,6 +30,16 @@ type WSMessage
     | Resumed Snapshot
     | ResumeRejected
     | SessionTakenOver
+    | PlayerLeftRoom ConnId (List Departure)
+    | LeftRoom
+
+
+{-| A player who gave up their seat, by the name they had then.
+-}
+type alias Departure =
+    { connId : ConnId
+    , name : String
+    }
 
 
 {-| The secret that lets this browser take its seat back.
@@ -45,6 +55,7 @@ type alias Snapshot =
     , roomId : Maybe RoomId
     , playerNamesById : Dict.Dict ConnId String
     , state : Maybe GameState.GameState
+    , departed : List Departure
     }
 
 
@@ -57,11 +68,21 @@ type alias Resume =
 
 snapshotDecoder : D.Decoder Snapshot
 snapshotDecoder =
-    D.map4 Snapshot
+    D.map5 Snapshot
         (D.field "connId" D.string)
         (D.field "roomId" (D.nullable D.string))
         (D.field "playerNamesById" (D.dict D.string))
         (D.field "state" (D.nullable GameState.decode))
+        (D.field "departed" departuresDecoder)
+
+
+departuresDecoder : D.Decoder (List Departure)
+departuresDecoder =
+    D.list
+        (D.map2 Departure
+            (D.field "connId" D.string)
+            (D.field "name" D.string)
+        )
 
 
 
@@ -112,6 +133,12 @@ wsMessageDecoder type_ =
         "SessionTakenOver" ->
             D.succeed SessionTakenOver
 
+        "PlayerLeftRoom" ->
+            D.map2 PlayerLeftRoom (D.field "connId" D.string) (D.field "departed" departuresDecoder)
+
+        "LeftRoom" ->
+            D.succeed LeftRoom
+
         _ ->
             D.fail <| "Unknown message type '" ++ type_ ++ "'"
 
@@ -121,6 +148,7 @@ type Request
     | JoinRoomRequest RoomId
     | SetPlayerNameRequest String
     | InitRoomRequest RoomId
+    | LeaveRoomRequest RoomId
     | GameActionRequest GameAction
     | ResumeRequest Resume
 
@@ -139,6 +167,9 @@ encodeRequest request =
 
         InitRoomRequest roomId ->
             tagged "InitRoom" (E.string roomId)
+
+        LeaveRoomRequest roomId ->
+            tagged "LeaveRoom" (E.string roomId)
 
         GameActionRequest action ->
             tagged "GameAction" (GameAction.encode action)

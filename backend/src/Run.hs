@@ -18,7 +18,8 @@ sixtyThree =
   Game
     { gameReducer = reducerSafeConns,
       gameInitializer = initializer,
-      gameView = viewFor
+      gameView = viewFor,
+      gameHasSeat = \connId -> isJust . (`getPlayer` connId)
     }
 
 run :: RIO App ()

@@ -129,6 +129,8 @@ h1 {
   right: 0px;
   bottom: 0px;
   left: 0px;
+  /* Above the cards on the table, which are positioned too. */
+  z-index: 1;
 
   display: flex;
   justify-content: center;
@@ -181,6 +183,14 @@ button.reset {
   height: 100%;
 
   background: #fcfcfc;
+  padding: 20px;
+  border: 1px solid black;
+  border-radius: 4px;
+}
+
+.confirm-leave {
+  background: #fcfcfc;
+  color: black;
   padding: 20px;
   border: 1px solid black;
   border-radius: 4px;

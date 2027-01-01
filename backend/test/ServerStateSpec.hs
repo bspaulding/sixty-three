@@ -37,7 +37,8 @@ testGame =
   Game
     { gameReducer = testReducer,
       gameInitializer = testInitializer,
-      gameView = TestView
+      gameView = TestView,
+      gameHasSeat = \connId -> elem connId . connIds
     }
 
 -- | A server with the given connections, using () in place of a websocket.

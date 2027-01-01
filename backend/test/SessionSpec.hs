@@ -33,7 +33,7 @@ testInitializer _ = Right . TestState
 request :: SocketId -> SocketRequest () -> Server -> (Server, Sent)
 request = handleRequest testGame (mkStdGen 1)
   where
-    testGame = Game testReducer testInitializer TestView
+    testGame = Game testReducer testInitializer TestView (\_ _ -> True)
 
 sending :: SocketId -> SocketRequest () -> Server -> Server
 sending sid r = fst . request sid r
@@ -92,7 +92,8 @@ spec = describe "sessions" $ do
                        { snapshotConnId = "ada",
                          snapshotRoomId = Just "lcbg",
                          snapshotPlayerNames = bothNames,
-                         snapshotState = TestView "ada" <$> getStateInRoom "lcbg" (serverState started)
+                         snapshotState = TestView "ada" <$> getStateInRoom "lcbg" (serverState started),
+                         snapshotDeparted = []
                        }
                  ]
 
@@ -111,7 +112,7 @@ spec = describe "sessions" $ do
     let named = sending "ada" (SetPlayerName "Ada") (open "ada" newServerStateWS)
     let outputs = snd (request "new" (resumeFrom "ada" "tab" False) (open "new" (disconnect "ada" named)))
     to "new" outputs
-      `shouldBe` [Resumed (Snapshot "ada" Nothing (Map.fromList [("ada", "Ada")]) Nothing)]
+      `shouldBe` [Resumed (Snapshot "ada" Nothing (Map.fromList [("ada", "Ada")]) Nothing [])]
 
   it "forgets a visitor who leaves with nothing to come back to" $ do
     let gone = open "new" (disconnect "ada" (open "ada" newServerStateWS))

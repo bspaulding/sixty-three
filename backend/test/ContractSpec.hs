@@ -67,10 +67,14 @@ expectedMessages =
       ("stateRoundOver", State (viewFor "conn-1" roundOverState)),
       ("stateGameWon", State (viewFor "conn-1" gameWonState)),
       ("sessionToken", SessionToken (Token "secret-1")),
-      ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just (viewFor "conn-1" trickTakenState)))),
-      ("resumedBeforeRoom", Resumed (Snapshot "conn-1" Nothing (Map.fromList [("conn-1", "Ada")]) Nothing)),
+      ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just (viewFor "conn-1" trickTakenState)) [])),
+      ("resumedBeforeRoom", Resumed (Snapshot "conn-1" Nothing (Map.fromList [("conn-1", "Ada")]) Nothing [])),
       ("resumeRejected", ResumeRejected),
-      ("sessionTakenOver", SessionTakenOver)
+      ("sessionTakenOver", SessionTakenOver),
+      ("playerLeftRoom", PlayerLeftRoom "conn-2" []),
+      ("playerLeftGame", PlayerLeftRoom "conn-2" [Departure "conn-2" "Grace"]),
+      ("resumedInFrozenGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada")]) Nothing [Departure "conn-2" "Grace"])),
+      ("leftRoom", LeftRoom)
     ]
 
 -- | Both teams passed 200 in the same round, teams two/four by more, and
@@ -148,6 +152,7 @@ expectedRequests =
       ("joinRoom", JoinRoom "abcd"),
       ("setPlayerName", SetPlayerName "Ada"),
       ("initRoom", InitRoom "abcd"),
+      ("leaveRoom", LeaveRoom "abcd"),
       ("deal", GameAction Deal),
       ("bidPass", GameAction BidPass),
       ("bid", GameAction (Bid 25)),
