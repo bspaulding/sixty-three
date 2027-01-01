@@ -654,6 +654,36 @@ spec = do
         let spare = take (length hand - 6) $ filter (\c -> cardScore Hearts c == 0) hand
         length . getHand PlayerFour <$> discard (spare ++ [unheldCard]) `shouldBe` Right 6
 
+    describe "once card play has started" $ do
+      let trumpPicked = playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+      let shed = playAllDiscards trumpPicked
+      let started = Left "You cannot discard cards after the first card has been played."
+      -- naming no held card is what used to succeed and change nothing
+      let rejects state =
+            mapM_
+              ( \player -> do
+                  reducerSafe state (player, GameAction.Discard []) `shouldBe` started
+                  reducerSafe state (player, GameAction.Discard (take 1 (getHand player state))) `shouldBe` started
+              )
+              players
+
+      it "rejects a discard while the first card is in play" $ do
+        let inPlay = playTurn shed
+        Map.size (cardsInPlay inPlay) `shouldBe` 1
+        rejects inPlay
+
+      it "rejects a discard once a trick has been taken" $ do
+        let taken = playTrickRound shed
+        cardsInPlay taken `shouldBe` Map.empty
+        length (tricks taken) `shouldBe` 1
+        rejects taken
+
+      it "allows discarding again in the next round" $ do
+        let nextRound = playAllTricks shed
+        let bidding = reducer nextRound (getCurrentPlayer nextRound, Bid 126)
+        let picked = reducer bidding (getCurrentPlayer bidding, PickTrump Hearts)
+        reducerSafe picked (getCurrentPlayer picked, GameAction.Discard []) `shouldSatisfy` isRight
+
   describe "tricking" $ do
     it "winner of the trick should become controlling player" $ do
       let state = playAllDiscards $ playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
