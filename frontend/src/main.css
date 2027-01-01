@@ -33,6 +33,13 @@ h1 {
   margin: 8px;
 }
 
+.departed {
+  border: 1px solid #999;
+  border-radius: 4px;
+  padding: 8px 4px;
+  margin: 8px;
+}
+
 .screen {
   min-height: 100vh;
 }

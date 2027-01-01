@@ -70,6 +70,14 @@ asking =
     apply [ ToggleModal LeaveGameModal ] playing
 
 
+oneAgainstCpus : GameState
+oneAgainstCpus =
+    { gameState
+        | playersByConnId =
+            Dict.fromList [ ( "one", PlayerOne ), ( "cpu-2", PlayerTwo ), ( "cpu-3", PlayerThree ), ( "cpu-4", PlayerFour ) ]
+    }
+
+
 asked : Test
 asked =
     describe "leaving"
@@ -98,13 +106,33 @@ asked =
                     , \_ -> click "cancel-leave" (ToggleModal LeaveGameModal) asking
                     ]
                     playing
-        , test "warns a seated player that the others cannot go on" <|
-            \_ -> shows "The others will not be able to go on with this game." asking
+        , test "warns a seated player that a CPU will take over" <|
+            \_ -> shows "A CPU will take your seat." asking
         , test "does not warn of that before the game" <|
             \_ ->
                 apply [ ToggleModal LeaveGameModal ] (inRoom Nothing)
                     |> render
-                    |> Query.hasNot [ Selector.text "The others will not be able to go on with this game." ]
+                    |> Query.hasNot [ Selector.text "A CPU will take your seat." ]
+        , test "warns the only person that the game will end" <|
+            \_ ->
+                { asking
+                    | playersById = Fixtures.names [ ( "one", "Ada" ) ]
+                    , gameState = Just oneAgainstCpus
+                }
+                    |> Expect.all
+                        [ shows "This game will end."
+                        , render >> Query.hasNot [ Selector.text "A CPU will take your seat." ]
+                        ]
+        , test "warns them the same when others are only watching" <|
+            \_ ->
+                { asking
+                    | playersById = Fixtures.names [ ( "one", "Ada" ), ( "five", "Joan" ) ]
+                    , gameState = Just oneAgainstCpus
+                }
+                    |> Expect.all
+                        [ shows "This game will end."
+                        , render >> Query.hasNot [ Selector.text "A CPU will take your seat." ]
+                        ]
         , test "sends the room to leave, and closes the question" <|
             \_ ->
                 step LeaveRoom asking
@@ -159,9 +187,43 @@ afterLeaving =
         ]
 
 
-frozen : Model
-frozen =
-    playerLeft "two" [ ( "two", "Grace" ) ] playing
+{-| The game as the server sends it once Grace's seat is the CPU's.
+-}
+taken : GameState
+taken =
+    { gameState
+        | playersByConnId =
+            Dict.fromList [ ( "one", PlayerOne ), ( "cpu-2", PlayerTwo ), ( "three", PlayerThree ), ( "four", PlayerFour ) ]
+    }
+
+
+{-| The game once nobody with a seat is left in it.
+-}
+abandoned : GameState
+abandoned =
+    { gameState
+        | playersByConnId =
+            Dict.fromList [ ( "cpu-1", PlayerOne ), ( "cpu-2", PlayerTwo ), ( "cpu-3", PlayerThree ), ( "cpu-4", PlayerFour ) ]
+    }
+
+
+graceGone : Model
+graceGone =
+    let
+        after =
+            playerLeft "two" [ ( "two", "Grace" ) ] playing
+    in
+    { after | gameState = Just taken }
+
+
+graceNotice : String
+graceNotice =
+    "Grace left the game. A CPU is playing their seat."
+
+
+hasNotice : Int -> Model -> Expect.Expectation
+hasNotice n =
+    render >> Query.findAll [ Selector.class "departed" ] >> Query.count (Expect.equal n)
 
 
 othersLeaving : Test
@@ -173,47 +235,44 @@ othersLeaving =
                     |> Expect.all
                         [ shows " with Barbara and Edsger"
                         , count 1 "start-game"
+                        , hasNotice 0
                         ]
-        , test "the game goes on if they had no seat" <|
+        , test "nothing is said if they had no seat" <|
             \_ ->
                 playerLeft "five" [] playing
-                    |> count 1 "submit-bid"
+                    |> Expect.all [ count 1 "submit-bid", hasNotice 0 ]
         , test "says who left a game under way" <|
-            \_ -> shows "Grace left the game, so it cannot continue." frozen
+            \_ -> shows graceNotice graceGone
         , test "names everyone who has" <|
             \_ ->
-                frozen
+                graceGone
                     |> playerLeft "three" [ ( "two", "Grace" ), ( "three", "Edsger" ) ]
-                    |> shows "Grace and Edsger left the game, so it cannot continue."
-        , test "offers nothing to do but leave" <|
+                    |> shows "Grace and Edsger left the game. CPUs are playing their seats."
+        , test "lets the game go on, or be left" <|
             \_ ->
                 Expect.all
-                    [ count 0 "submit-bid"
-                    , count 0 "pass-bid"
-                    , count 0 "start-game"
+                    [ count 1 "submit-bid"
+                    , count 1 "pass-bid"
                     , count 1 "leave-game"
                     ]
-                    frozen
-        , test "offers no next hand or new game" <|
+                    graceGone
+        , test "names the CPU which has the seat" <|
             \_ ->
-                inRoom
-                    (Just
-                        { gameState
-                            | summary =
-                                { summary
-                                    | winner = Just TeamTwoFour
-                                    , finishedRound = Just { roundScores = ( 5, 210 ), stillToConfirm = [ PlayerOne ] }
-                                }
-                        }
-                    )
-                    |> playerLeft "two" [ ( "two", "Grace" ) ]
-                    |> Expect.all
-                        [ count 0 "play-again"
-                        , count 0 "confirm-round"
-
-                        -- The result still names the player who has gone.
-                        , shows "Grace and Barbara win!"
-                        ]
+                { graceGone | gameState = Just { taken | playerInControl = PlayerTwo } }
+                    |> shows "Waiting for a bid from CPU 2"
+        , test "still offers the next hand" <|
+            \_ ->
+                { graceGone
+                    | gameState =
+                        Just
+                            { taken
+                                | summary =
+                                    { summary
+                                        | finishedRound = Just { roundScores = ( 5, 10 ), stillToConfirm = [ PlayerOne, PlayerTwo ] }
+                                    }
+                            }
+                }
+                    |> Expect.all [ count 1 "confirm-round", shows "Still to confirm: Ada, CPU 2" ]
         , test "is still shown after rejoining" <|
             \_ ->
                 receive
@@ -230,17 +289,35 @@ othersLeaving =
                       )
                     ]
                     defaultInitState
-                    |> shows "Grace left the game, so it cannot continue."
+                    |> shows graceNotice
         , test "is forgotten on joining another room" <|
             \_ ->
-                frozen
+                graceGone
                     |> leftRoom
                     |> receive
                         [ ( "type", E.string "JoinedRoom" )
                         , ( "roomId", E.string "wxyz" )
                         , ( "playerNamesById", E.object [ ( "one", E.string "Ada" ) ] )
+                        , ( "departed", E.list departure [] )
                         ]
-                    |> count 1 "start-game"
+                    |> Expect.all [ count 1 "start-game", hasNotice 0 ]
+        , test "is told to someone who joins afterwards" <|
+            \_ ->
+                receive
+                    [ ( "type", E.string "JoinedRoom" )
+                    , ( "roomId", E.string "abcd" )
+                    , ( "playerNamesById", E.object [ ( "five", E.string "Joan" ) ] )
+                    , ( "departed", E.list departure [ ( "two", "Grace" ) ] )
+                    ]
+                    { defaultInitState | connId = Just "five" }
+                    |> shows graceNotice
+        , test "claims no CPU play once only watchers are left" <|
+            \_ ->
+                { graceGone | connId = Just "five", gameState = Just abandoned }
+                    |> Expect.all
+                        [ shows "Grace left the game. Nobody is playing it now, so it has stopped."
+                        , render >> Query.hasNot [ Selector.text "A CPU is playing their seat." ]
+                        ]
         ]
 
 

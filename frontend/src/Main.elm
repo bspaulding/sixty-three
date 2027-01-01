@@ -69,7 +69,7 @@ type alias Model =
     , modals : Dict.Dict String Bool
     , session : Session
 
-    -- Who has given up a seat in this room's game, which is frozen if anyone.
+    -- Who has given up a seat in this room's game to a CPU.
     , departed : List WSMessage.Departure
 
     -- Who sits where in this room, and the seat tapped first of two to swap.
@@ -400,7 +400,6 @@ isMyPlay model =
                 && (mySeat model == Just state.playerInControl)
                 && (state.summary.winner == Nothing)
                 && (state.summary.finishedRound == Nothing)
-                && List.isEmpty model.departed
 
 
 handMode : Model -> Hand.Mode
@@ -484,8 +483,8 @@ handleWsMessage model wsMsg =
         WSMessage.PlayerJoinedRoom connId name ->
             ( { model | playersById = Dict.insert connId (Player connId name) model.playersById }, [] )
 
-        WSMessage.JoinedRoomResponse roomId playerNamesById ->
-            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, departed = [], lastErrorMsg = Nothing }, [] )
+        WSMessage.JoinedRoomResponse roomId playerNamesById departed ->
+            ( { model | roomId = Just roomId, playersById = playersFromNames playerNamesById, departed = departed, lastErrorMsg = Nothing }, [] )
 
         WSMessage.CreateRoomResponse roomId ->
             ( { model | roomId = Just roomId, departed = [], lastErrorMsg = Nothing }, [] )
@@ -788,42 +787,41 @@ winnerView model winner =
         [ text (playerName model first ++ " and " ++ playerName model second ++ " win!") ]
 
 
-{-| A game that someone has left: how it stood, and nothing left to do in it.
+{-| Who has given up their seat, if anyone has, and what that means for the
+game.
 -}
-frozenView : Model -> Html msg
-frozenView model =
-    div [ class "game-frozen" ]
-        [ div []
-            [ text (listed (List.map .name model.departed) ++ " left the game, so it cannot continue.") ]
-        , div [] [ text "Leave the game to start or join another." ]
-        , case model.gameState of
-            Just state ->
-                div []
-                    [ scoreView state
-                    , case state.summary.winner of
-                        Just winner ->
-                            winnerView (withDeparted model) winner
+departedView : Model -> Html msg
+departedView model =
+    let
+        consequence one many =
+            if Maybe.map (peoplePlaying >> List.isEmpty) model.gameState == Just True then
+                "Nobody is playing it now, so it has stopped."
 
-                        Nothing ->
-                            text ""
-                    ]
+            else if List.length model.departed == 1 then
+                one
 
-            Nothing ->
-                text ""
-        ]
+            else
+                many
+    in
+    if List.isEmpty model.departed then
+        text ""
+
+    else
+        div [ class "departed" ]
+            [ text
+                (listed (List.map .name model.departed)
+                    ++ " left the game. "
+                    ++ consequence "A CPU is playing their seat." "CPUs are playing their seats."
+                )
+            ]
 
 
-{-| The names of those who have left are still needed to describe their game.
+{-| The connections in the game's seats which are not the computer's.
 -}
-withDeparted : Model -> Model
-withDeparted model =
-    { model
-        | playersById =
-            List.foldl
-                (\gone -> Dict.insert gone.connId (Player gone.connId gone.name))
-                model.playersById
-                model.departed
-    }
+peoplePlaying : GameState.GameState -> List WSMessage.ConnId
+peoplePlaying game =
+    Dict.keys game.playersByConnId
+        |> List.filter (\connId -> WSMessage.cpuName connId == Nothing)
 
 
 leaveView : Model -> Html Msg
@@ -838,26 +836,27 @@ confirmLeaveView : Model -> Html Msg
 confirmLeaveView model =
     div [ class "confirm-leave" ]
         [ p [] [ text "Leave this game?" ]
-        , if isInLiveGame model then
-            p [] [ text "The others will not be able to go on with this game." ]
-
-          else
-            text ""
+        , leaveWarning model
         , button [ id "confirm-leave", onClick LeaveRoom ] [ text "Yes, leave" ]
         , button [ id "cancel-leave", onClick (ToggleModal LeaveGameModal) ] [ text "Stay" ]
         ]
 
 
-{-| Whether leaving would stop a game that others are still playing.
+{-| What leaving would do to a game this player has a seat in. A CPU only takes
+it if someone else is still playing.
 -}
-isInLiveGame : Model -> Bool
-isInLiveGame model =
-    case ( model.connId, model.gameState ) of
-        ( Just connId, Just state ) ->
-            Dict.member connId state.playersByConnId && List.isEmpty model.departed
+leaveWarning : Model -> Html msg
+leaveWarning model =
+    case ( mySeat model, model.gameState ) of
+        ( Just _, Just game ) ->
+            if List.any (\connId -> Just connId /= model.connId) (peoplePlaying game) then
+                p [] [ text "A CPU will take your seat." ]
+
+            else
+                p [] [ text "This game will end." ]
 
         _ ->
-            False
+            text ""
 
 
 isModalOpen : Modal -> Model -> Bool
@@ -1117,7 +1116,7 @@ playerName_ playersByConnId gamePlayersByConnId player =
     in
     case Dict.get connId playersByConnId of
         Nothing ->
-            "Unknown"
+            Maybe.withDefault "Unknown" (WSMessage.cpuName connId)
 
         Just p ->
             p.name
@@ -1160,11 +1159,8 @@ roomView roomId model =
     div []
         [ div [] [ roomDescription roomId model ]
         , leaveView model
-        , if List.isEmpty model.departed then
-            seatView model
-
-          else
-            frozenView model
+        , departedView model
+        , seatView model
         ]
 
 

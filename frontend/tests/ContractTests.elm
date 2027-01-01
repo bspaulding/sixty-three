@@ -93,7 +93,7 @@ expectedMessages : List ( String, WSMessage )
 expectedMessages =
     [ ( "identifyConnection", IdentifyConnection "conn-1" )
     , ( "errorResponse", ErrorResponse "You are not in a room!" )
-    , ( "joinedRoom", JoinedRoomResponse "abcd" (Dict.fromList [ ( "conn-1", "Ada" ), ( "conn-2", "Grace" ) ]) )
+    , ( "joinedRoom", JoinedRoomResponse "abcd" (Dict.fromList [ ( "conn-1", "Ada" ), ( "conn-2", "Grace" ) ]) [ { connId = "conn-3", name = "Joan" } ] )
     , ( "playerJoinedRoom", PlayerJoinedRoom "conn-2" "Grace" )
     , ( "playerNameChanged", PlayerNameChanged "conn-1" "Ada" )
     , ( "stateNewGame", State newGameState )
@@ -122,14 +122,14 @@ expectedMessages =
             , seats = []
             }
       )
-    , ( "resumedInFrozenGame"
+    , ( "resumedAfterDeparture"
       , Resumed
             { connId = "conn-1"
             , roomId = Just "abcd"
             , playerNamesById = Dict.fromList [ ( "conn-1", "Ada" ) ]
-            , state = Nothing
+            , state = Just { midRoundState | playerInControl = PlayerTwo, hands = Dict.fromList [ ( "PlayerOne", List.map (FaceCard Hearts) [ Two, Three, Four ] ) ] }
             , departed = [ { connId = "conn-2", name = "Grace" } ]
-            , seats = [ PersonSeat "conn-1", FreeSeat, FreeSeat, FreeSeat ]
+            , seats = [ PersonSeat "conn-1", CpuSeat, CpuSeat, CpuSeat ]
             }
       )
     , ( "playerLeftRoom", PlayerLeftRoom "conn-2" [] )
@@ -143,7 +143,7 @@ expectedMessages =
 
 twoSeated : List Seat
 twoSeated =
-    [ PersonSeat "conn-1", PersonSeat "conn-2", FreeSeat, FreeSeat ]
+    [ PersonSeat "conn-1", PersonSeat "conn-2", CpuSeat, CpuSeat ]
 
 
 newGameState : GameState
@@ -205,7 +205,7 @@ midRoundState =
     , currentBid = Just ( PlayerTwo, 30 )
     , playersByConnId =
         Dict.fromList
-            [ ( "conn-1", PlayerOne ), ( "conn-2", PlayerTwo ), ( "conn-3", PlayerThree ), ( "conn-4", PlayerFour ) ]
+            [ ( "conn-1", PlayerOne ), ( "conn-2", PlayerTwo ), ( "cpu-3", PlayerThree ), ( "cpu-4", PlayerFour ) ]
     , bidPassed = Dict.fromList [ ( "PlayerOne", True ), ( "PlayerThree", True ), ( "PlayerFour", True ) ]
     , tricks = [ Dict.fromList [ ( "PlayerOne", FaceCard Hearts Ace ), ( "PlayerTwo", FaceCard Hearts King ) ] ]
     , previousRounds =

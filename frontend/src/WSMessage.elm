@@ -23,7 +23,7 @@ type WSMessage
     | IdentifyConnection ConnId
     | CreateRoomResponse RoomId
     | PlayerJoinedRoom ConnId String
-    | JoinedRoomResponse RoomId (Dict.Dict ConnId String)
+    | JoinedRoomResponse RoomId (Dict.Dict ConnId String) (List Departure)
     | PlayerNameChanged ConnId String
     | State GameState.GameState
     | SessionToken Token
@@ -38,8 +38,20 @@ type WSMessage
 {-| Who is in one place at the table.
 -}
 type Seat
-    = FreeSeat
+    = CpuSeat
     | PersonSeat ConnId
+
+
+{-| What to call the computer player that a game knows by this id, if it is one.
+The number is that of the seat it took.
+-}
+cpuName : ConnId -> Maybe String
+cpuName connId =
+    if String.startsWith "cpu-" connId then
+        Just ("CPU " ++ String.dropLeft 4 connId)
+
+    else
+        Nothing
 
 
 {-| Two seats of a room to exchange, numbered from one.
@@ -105,8 +117,8 @@ seatsDecoder =
 seatDecoder : String -> D.Decoder Seat
 seatDecoder type_ =
     case type_ of
-        "Free" ->
-            D.succeed FreeSeat
+        "Cpu" ->
+            D.succeed CpuSeat
 
         "Person" ->
             D.map PersonSeat (D.field "connId" D.string)
@@ -150,9 +162,10 @@ wsMessageDecoder type_ =
             D.map2 PlayerJoinedRoom (D.field "connId" D.string) (D.field "name" D.string)
 
         "JoinedRoom" ->
-            D.map2 JoinedRoomResponse
+            D.map3 JoinedRoomResponse
                 (D.field "roomId" D.string)
                 (D.field "playerNamesById" (D.dict D.string))
+                (D.field "departed" departuresDecoder)
 
         "PlayerNameChanged" ->
             D.map2 PlayerNameChanged (D.field "connId" D.string) (D.field "name" D.string)

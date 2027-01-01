@@ -195,6 +195,13 @@ reducer state action = case reducerSafe state action of
   Left err -> state -- TODO: later maybe throw: error err
   Right newState -> newState
 
+-- | Hands a player's seat to another connection.
+renamePlayer :: String -> String -> GameState -> GameState
+renamePlayer old new state =
+  state {playersByConnId = Map.mapKeys renamed (playersByConnId state)}
+  where
+    renamed connId = if connId == old then new else connId
+
 reducerSafeConns :: GameState -> String -> GameAction -> Either String GameState
 reducerSafeConns state connId action =
   case getPlayer state connId of

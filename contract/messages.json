@@ -5,7 +5,8 @@
     "joinedRoom": {
       "type": "JoinedRoom",
       "roomId": "abcd",
-      "playerNamesById": {"conn-1": "Ada", "conn-2": "Grace"}
+      "playerNamesById": {"conn-1": "Ada", "conn-2": "Grace"},
+      "departed": [{"connId": "conn-3", "name": "Joan"}]
     },
     "playerJoinedRoom": {"type": "PlayerJoinedRoom", "connId": "conn-2", "name": "Grace"},
     "playerNameChanged": {"type": "PlayerNameChanged", "connId": "conn-1", "name": "Ada"},
@@ -64,8 +65,8 @@
         "playersByConnId": {
           "conn-1": "PlayerOne",
           "conn-2": "PlayerTwo",
-          "conn-3": "PlayerThree",
-          "conn-4": "PlayerFour"
+          "cpu-3": "PlayerThree",
+          "cpu-4": "PlayerFour"
         },
         "summary": {"teamScores": [27, 5], "winner": null, "trick": null, "finishedRound": null}
       }
@@ -199,7 +200,7 @@
           }
         },
         "departed": [],
-        "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Person", "connId": "conn-2"}, {"type": "Free"}, {"type": "Free"}]
+        "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Person", "connId": "conn-2"}, {"type": "Cpu"}, {"type": "Cpu"}]
       }
     },
     "resumedBeforeRoom": {
@@ -210,12 +211,9 @@
     "sessionTakenOver": {"type": "SessionTakenOver"},
     "playerLeftRoom": {"type": "PlayerLeftRoom", "connId": "conn-2", "departed": []},
     "playerLeftGame": {"type": "PlayerLeftRoom", "connId": "conn-2", "departed": [{"connId": "conn-2", "name": "Grace"}]},
-    "resumedInFrozenGame": {
-      "type": "Resumed",
-      "payload": {"connId": "conn-1", "roomId": "abcd", "playerNamesById": {"conn-1": "Ada"}, "state": null, "departed": [{"connId": "conn-2", "name": "Grace"}], "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Free"}, {"type": "Free"}, {"type": "Free"}]}
-    },
+    "resumedAfterDeparture": {"type": "Resumed", "payload": {"connId": "conn-1", "roomId": "abcd", "playerNamesById": {"conn-1": "Ada"}, "state": {"dealer": "PlayerFour", "currentBid": ["PlayerTwo", 30], "bidPassed": [["PlayerOne", true], ["PlayerThree", true], ["PlayerFour", true]], "hands": [["PlayerOne", [{"tag": "FaceCard", "contents": ["Hearts", "Two"]}, {"tag": "FaceCard", "contents": ["Hearts", "Three"]}, {"tag": "FaceCard", "contents": ["Hearts", "Four"]}]]], "handSizes": [["PlayerOne", 3], ["PlayerTwo", 4], ["PlayerThree", 3], ["PlayerFour", 3]], "tricks": [[["PlayerOne", {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}], ["PlayerTwo", {"tag": "FaceCard", "contents": ["Hearts", "King"]}]]], "playerInControl": "PlayerTwo", "firstCardPlayed": {"tag": "Joker"}, "cardsInPlay": [["PlayerTwo", {"tag": "Joker"}]], "trump": "Spades", "previousRounds": [[["PlayerOne", 25], [["PlayerOne", 20], ["PlayerTwo", 5], ["PlayerThree", 7], ["PlayerFour", 0]]]], "playersByConnId": {"conn-1": "PlayerOne", "conn-2": "PlayerTwo", "cpu-3": "PlayerThree", "cpu-4": "PlayerFour"}, "summary": {"teamScores": [27, 5], "winner": null, "trick": null, "finishedRound": null}}, "departed": [{"connId": "conn-2", "name": "Grace"}], "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Cpu"}, {"type": "Cpu"}, {"type": "Cpu"}]}},
     "leftRoom": {"type": "LeftRoom"},
-    "seatsChanged": {"type": "SeatsChanged", "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Person", "connId": "conn-2"}, {"type": "Free"}, {"type": "Free"}]}
+    "seatsChanged": {"type": "SeatsChanged", "seats": [{"type": "Person", "connId": "conn-1"}, {"type": "Person", "connId": "conn-2"}, {"type": "Cpu"}, {"type": "Cpu"}]}
   },
   "clientRequests": {
     "resume": {"type": "Resume", "payload": {"token": "secret-1", "tabId": "tab-1", "reconnect": true}},

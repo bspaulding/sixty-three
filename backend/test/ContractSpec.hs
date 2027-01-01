@@ -59,7 +59,7 @@ expectedMessages =
   Map.fromList
     [ ("identifyConnection", IdentifyConnection "conn-1"),
       ("errorResponse", ErrorResponse "You are not in a room!"),
-      ("joinedRoom", JoinedRoom "abcd" (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")])),
+      ("joinedRoom", JoinedRoom "abcd" (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) [Departure "conn-3" "Joan"]),
       ("playerJoinedRoom", PlayerJoinedRoom "conn-2" "Grace"),
       ("playerNameChanged", PlayerNameChanged "conn-1" "Ada"),
       ("stateNewGame", State (viewFor "conn-1" initialGameState)),
@@ -74,13 +74,13 @@ expectedMessages =
       ("sessionTakenOver", SessionTakenOver),
       ("playerLeftRoom", PlayerLeftRoom "conn-2" []),
       ("playerLeftGame", PlayerLeftRoom "conn-2" [Departure "conn-2" "Grace"]),
-      ("resumedInFrozenGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada")]) Nothing [Departure "conn-2" "Grace"] [PersonSeat "conn-1", FreeSeat, FreeSeat, FreeSeat])),
+      ("resumedAfterDeparture", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada")]) (Just (viewFor "conn-1" midRoundState)) [Departure "conn-2" "Grace"] [PersonSeat "conn-1", CpuSeat, CpuSeat, CpuSeat])),
       ("leftRoom", LeftRoom),
       ("seatsChanged", SeatsChanged twoSeated)
     ]
 
 twoSeated :: [Seat]
-twoSeated = [PersonSeat "conn-1", PersonSeat "conn-2", FreeSeat, FreeSeat]
+twoSeated = [PersonSeat "conn-1", PersonSeat "conn-2", CpuSeat, CpuSeat]
 
 -- | Both teams passed 200 in the same round, teams two/four by more, and
 -- PlayerTwo has agreed to play again.
@@ -129,7 +129,7 @@ midRoundState =
       roundOver = Nothing,
       playersByConnId =
         Map.fromList
-          [("conn-1", PlayerOne), ("conn-2", PlayerTwo), ("conn-3", PlayerThree), ("conn-4", PlayerFour)],
+          [("conn-1", PlayerOne), ("conn-2", PlayerTwo), (cpuConnId 3, PlayerThree), (cpuConnId 4, PlayerFour)],
       g = mkStdGen 0
     }
 

@@ -1,5 +1,6 @@
 module ServerState where
 
+import Control.Monad (guard)
 import Data.Char (toLower)
 import Data.List (find, intercalate)
 import qualified Data.Map as Map
@@ -23,6 +24,11 @@ type SocketId = String
 
 type TabId = String
 
+-- | Marks one change to one game. No two changes share a revision, even across
+-- rooms which have had the same code.
+newtype Revision = Revision Int
+  deriving (Eq, Show)
+
 -- | What the server needs to know of the game it hosts.
 data Game state action view = Game
   { gameReducer :: state -> ConnId -> action -> Either String state,
@@ -34,7 +40,12 @@ data Game state action view = Game
     gameHasSeat :: ConnId -> state -> Bool,
     -- | How many seats a room has. The initializer is given their occupants in
     -- seat order.
-    gameSeatCount :: Int
+    gameSeatCount :: Int,
+    -- | Hands one player's place in the game to another connection id.
+    gameRenamePlayer :: ConnId -> ConnId -> state -> state,
+    -- | What the computer wants to do now for this player, given only what the
+    -- player may be told.
+    gameCpuMove :: ConnId -> view -> Maybe action
   }
 
 -- | A socket. The connection type is a parameter so that tests can use () in
@@ -55,7 +66,10 @@ data ServerState a = ServerState
     lobby :: [ConnId],
     names :: Map.Map ConnId String,
     stateByRoom :: Map.Map RoomId a,
-    -- | Who gave up a seat in each game that is frozen for it.
+    -- | Where each game now stands, for those which wait before acting on it.
+    revisions :: Map.Map RoomId Revision,
+    lastRevision :: Revision,
+    -- | Who gave up a seat in each room's game.
     departures :: Map.Map RoomId [SocketResponse.Departure],
     -- | Where the members of each room sit. One without a seat only watches.
     seatsByRoom :: Map.Map RoomId [Seat],
@@ -88,6 +102,8 @@ newServerState =
       names = Map.empty,
       roomIdByConnId = Map.empty,
       stateByRoom = Map.empty,
+      revisions = Map.empty,
+      lastRevision = Revision 0,
       departures = Map.empty,
       seatsByRoom = Map.empty,
       sessions = Map.empty,
@@ -115,13 +131,28 @@ removeFromLobby :: ConnId -> ServerState a -> ServerState a
 removeFromLobby connId s = s {lobby = Prelude.filter (/= connId) (lobby s)}
 
 removeFromRooms :: ConnId -> ServerState a -> ServerState a
-removeFromRooms connId s = maybe removed (\roomId -> reseat connId roomId removed) (getRoomId connId s)
+removeFromRooms connId s = maybe removed emptying (getRoomId connId s)
   where
+    emptying roomId = discardIfEmpty roomId (reseat connId roomId removed)
     removed =
       s
         { rooms = Map.map (Prelude.filter (/= connId)) (rooms s),
           roomIdByConnId = Map.delete connId (roomIdByConnId s)
         }
+
+-- | A room that nobody is in any more, not even someone away, can never be
+-- seen again.
+discardIfEmpty :: RoomId -> ServerState a -> ServerState a
+discardIfEmpty roomId s
+  | null (getRoomConnIds roomId s) =
+      s
+        { rooms = Map.delete roomId (rooms s),
+          stateByRoom = Map.delete roomId (stateByRoom s),
+          revisions = Map.delete roomId (revisions s),
+          departures = Map.delete roomId (departures s),
+          seatsByRoom = Map.delete roomId (seatsByRoom s)
+        }
+  | otherwise = s
 
 -- | Frees the seat of a connection that has gone. Before the game, whoever has
 -- waited longest for a seat gets it.
@@ -242,21 +273,61 @@ handleRequest game gen sid request s =
       Resume resumeRequest -> resumeSession (gameView game) client resumeRequest s
       _ -> case serverStateReducer game gen (serverState s) connId request of
         Left err -> (s, [(client, SocketResponse.ErrorResponse err)])
-        Right (updated, responses) -> (s {serverState = updated}, Maybe.mapMaybe deliver responses)
+        Right (updated, responses) -> (s {serverState = updated}, deliver s responses)
+
+-- | Addresses responses to sockets. Players who are away have none to send to.
+deliver :: ServerStateWS conn a -> [(ConnId, SocketResponse.SocketResponse view)] -> Outputs conn view
+deliver s = Maybe.mapMaybe addressed
   where
-    -- Players who are away have no socket to send to.
-    deliver (connId, response) =
+    addressed (connId, response) =
       (\client -> (client, response)) <$> Map.lookup connId (clientsById s)
+
+-- | The games that a change has moved on, and where each now stands.
+changedGames :: ServerState a -> ServerState a -> [(RoomId, Revision)]
+changedGames before after = filter moved (Map.toList (revisions after))
+  where
+    moved (roomId, revision) = Map.lookup roomId (revisions before) /= Just revision
+
+-- | The game after the first move that a CPU seat wants to make and may. The
+-- computer does not play a game that no person is seated in.
+nextCpuState :: Game a action view -> RoomId -> ServerState a -> Maybe a
+nextCpuState game roomId s = do
+  state <- getStateInRoom roomId s
+  let seats = getSeats roomId s
+  guard (not (null (seatedConnIds seats)))
+  Maybe.listToMaybe
+    [ moved
+      | cpu <- cpuConnIds seats,
+        Just action <- [gameCpuMove game cpu (gameView game cpu state)],
+        Right moved <- [gameReducer game state cpu action]
+    ]
+
+-- | Plays one CPU move in the room, unless the game has moved on since it was
+-- asked for, or has gone.
+playCpuMove :: Game a action view -> RoomId -> Revision -> ServerStateWS conn a -> (ServerStateWS conn a, Outputs conn view)
+playCpuMove game roomId revision s = maybe (s, []) apply move
+  where
+    move = do
+      guard (Map.lookup roomId (revisions (serverState s)) == Just revision)
+      nextCpuState game roomId (serverState s)
+    apply moved =
+      let updated = setStateInRoom roomId moved (serverState s)
+       in (s {serverState = updated}, deliver s (broadcastState (gameView game) moved roomId updated))
 
 addToRoom :: RoomId -> ConnId -> ServerState a -> ServerState a
 addToRoom roomId connId s =
   s
     { rooms = Map.insertWith (++) roomId [connId] (rooms s),
       roomIdByConnId = Map.insert connId roomId (roomIdByConnId s),
-      seatsByRoom = Map.adjust (takeSeat connId) roomId (seatsByRoom s)
+      seatsByRoom = Map.adjust sitDown roomId (seatsByRoom s)
     }
+  where
+    -- Once the game has started the CPUs are playing theirs.
+    sitDown seats
+      | hasGame roomId s = seats
+      | otherwise = takeSeat connId seats
 
--- | Sets out the seats of a new room, all free.
+-- | Sets out the seats of a new room, all the computer's.
 setSeats :: RoomId -> [Seat] -> ServerState a -> ServerState a
 setSeats roomId seats s = s {seatsByRoom = Map.insert roomId seats (seatsByRoom s)}
 
@@ -269,8 +340,7 @@ hasGame roomId s = Maybe.isJust (getStateInRoom roomId s)
 moveClientToRoom :: RoomId -> ConnId -> ServerState a -> ServerState a
 moveClientToRoom roomId connId s = addToRoom roomId connId (removeFromLobby connId s)
 
--- An emptied room keeps its entry and its game state, and can still be joined,
--- so its id is not free for reuse.
+-- A code stays taken for as long as anything is held under it.
 isRoomIdTaken :: RoomId -> ServerState a -> Bool
 isRoomIdTaken roomId s = Map.member roomId (rooms s) || Map.member roomId (stateByRoom s)
 
@@ -289,7 +359,15 @@ getRoomPlayerNames roomId state = Map.fromList $ Prelude.map (\connId -> (connId
     roomConnIds = getRoomConnIds roomId state
 
 setStateInRoom :: RoomId -> a -> ServerState a -> ServerState a
-setStateInRoom roomId game s = s {stateByRoom = Map.insert roomId game (stateByRoom s)}
+setStateInRoom roomId game s =
+  s
+    { stateByRoom = Map.insert roomId game (stateByRoom s),
+      revisions = Map.insert roomId next (revisions s),
+      lastRevision = next
+    }
+  where
+    next = following (lastRevision s)
+    following (Revision number) = Revision (number + 1)
 
 getStateInRoom :: RoomId -> ServerState a -> Maybe a
 getStateInRoom roomId s = Map.lookup roomId (stateByRoom s)
@@ -316,6 +394,23 @@ canSwapSeats roomId connId s
   | hasGame roomId s = Left "The seats are fixed once the game has started."
   | otherwise = Right ()
 
+-- | The seats a game is to start with. A person who is seated but disconnected
+-- is waited for, so that the computer does not take their place.
+seatsToStartWith :: Set.Set ConnId -> (ConnId -> String) -> [Seat] -> Either String [Seat]
+seatsToStartWith disconnected nameOf seats =
+  case filter (`Set.member` disconnected) (seatedConnIds seats) of
+    [] -> Right seats
+    missing -> Left ("Cannot start while " ++ listed (map nameOf missing) ++ disconnectedAre missing)
+  where
+    disconnectedAre [_] = " is disconnected."
+    disconnectedAre _ = " are disconnected."
+
+-- | Names as a phrase: "a", "a and b" or "a, b and c".
+listed :: [String] -> String
+listed [] = ""
+listed [only] = only
+listed many = intercalate ", " (init many) ++ " and " ++ last many
+
 -- | Leaving is the only way out of a room, so nobody is ever listed in two.
 outsideRoom :: ConnId -> ServerState a -> Either String ()
 outsideRoom connId s = maybe (Right ()) (Left . inRoomMessage) (getRoomId connId s)
@@ -326,14 +421,11 @@ isAloneBeforeGame :: ConnId -> RoomId -> ServerState a -> Bool
 isAloneBeforeGame connId roomId s =
   getRoomConnIds roomId s == [connId] && not (hasGame roomId s)
 
-gameEndedMessage :: RoomId -> String
-gameEndedMessage roomId = "The game in room '" ++ roomId ++ "' has ended because a player left."
-
 -- | What someone entering a room is told of it. A game already under way is
 -- included, so that they are not offered to start one.
 welcome :: (ConnId -> a -> view) -> ConnId -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
 welcome view connId roomId s =
-  (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId s))
+  (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId s) (getDepartures roomId s))
     : filter ((== connId) . fst) (seatMessages roomId s)
     ++ [(connId, SocketResponse.State (view connId roomState)) | Just roomState <- [getStateInRoom roomId s]]
 
@@ -350,7 +442,7 @@ serverStateReducer game g s connId r =
     CreateRoom ->
       let createNew =
             let roomId = fst $ makeUnusedRoomId (`isRoomIdTaken` s) g
-                nextState = moveClientToRoom roomId connId (setSeats roomId (freeSeats (gameSeatCount game)) s)
+                nextState = moveClientToRoom roomId connId (setSeats roomId (cpuSeats (gameSeatCount game)) s)
              in Right (nextState, welcome (gameView game) connId roomId nextState)
        in case getRoomId connId s of
             -- A double click on Create asks again before anyone else can have
@@ -361,7 +453,6 @@ serverStateReducer game g s connId r =
     JoinRoom roomId_ ->
       let roomId = map toLower roomId_
           joinNew
-            | isFrozen roomId s = Left (gameEndedMessage roomId)
             | Map.member roomId (rooms s) =
                 let nextState = moveClientToRoom roomId connId s
                     msg = SocketResponse.PlayerJoinedRoom connId (playerName connId nextState)
@@ -369,13 +460,10 @@ serverStateReducer game g s connId r =
                     seated = filter ((/= connId) . fst) (seatMessages roomId nextState)
                  in Right (nextState, broadcast msg roomId nextState ++ seated ++ welcome (gameView game) connId roomId nextState)
             | otherwise = Left $ "No room with id '" ++ roomId ++ "' exists."
-          -- Asking again for the room one is in, as a double click on Join
-          -- does, is answered again and changes nothing.
-          joinAgain
-            | isFrozen roomId s = Left (gameEndedMessage roomId)
-            | otherwise = Right (s, welcome (gameView game) connId roomId s)
        in if getRoomId connId s == Just roomId
-            then joinAgain
+            -- Asking again for the room one is in, as a double click on Join
+            -- does, is answered again and changes nothing.
+            then Right (s, welcome (gameView game) connId roomId s)
             else outsideRoom connId s >> joinNew
     SetPlayerName name ->
       let nextState = updatePlayerName connId name s
@@ -388,15 +476,17 @@ serverStateReducer game g s connId r =
        in Right (nextState, msgs)
     InitRoom roomId_ ->
       let roomId = map toLower roomId_
-          present = filter (`Set.notMember` away s) (seatedConnIds (getSeats roomId s))
-          start roomState =
-            let nextServerState = setStateInRoom roomId roomState s
+          start seats = begin seats <$> gameInitializer game g (occupantConnIds seats)
+          begin seats roomState =
+            let nextServerState = setStateInRoom roomId roomState (setSeats roomId seats s)
              in (nextServerState, broadcastState (gameView game) roomState roomId nextServerState)
-       in canInitRoom roomId connId s >> (start <$> gameInitializer game g present)
+       in canInitRoom roomId connId s
+            >> seatsToStartWith (away s) (`playerName` s) (getSeats roomId s)
+            >>= start
     LeaveRoom roomId_ ->
       let roomId = map toLower roomId_
        in if getRoomId connId s == Just roomId
-            then Right (leaveRoom (gameHasSeat game) connId roomId s)
+            then Right (leaveRoom game connId roomId s)
             else Left "You are not in that room."
     SwapSeats (SwapRequest code first second) ->
       let roomId = map toLower code
@@ -411,7 +501,6 @@ serverStateReducer game g s connId r =
         Just roomId ->
           case getStateInRoom roomId s of
             Nothing -> Left "Room not initialized!"
-            Just _ | isFrozen roomId s -> Left (frozenMessage (getDepartures roomId s))
             Just roomState ->
               case gameReducer game roomState connId a of
                 Right nextState ->
@@ -425,48 +514,33 @@ serverStateReducer game g s connId r =
 getDepartures :: RoomId -> ServerState a -> [SocketResponse.Departure]
 getDepartures roomId s = Map.findWithDefault [] roomId (departures s)
 
--- | A game that someone has given up their seat in can go no further.
-isFrozen :: RoomId -> ServerState a -> Bool
-isFrozen roomId s = Map.member roomId (departures s)
-
-frozenMessage :: [SocketResponse.Departure] -> String
-frozenMessage gone =
-  listed (map SocketResponse.departureName gone) ++ " left the game, so it cannot continue."
+-- | Takes a connection out of its room for good, keeping its name.
+leaveRoom :: Game a action view -> ConnId -> RoomId -> ServerState a -> (ServerState a, [(ConnId, SocketResponse.SocketResponse view)])
+leaveRoom game connId roomId s = (remaining, (connId, SocketResponse.LeftRoom) : told)
   where
-    listed [] = "Someone"
-    listed [only] = only
-    listed many = intercalate ", " (init many) ++ " and " ++ last many
-
--- | Takes a connection out of its room for good, keeping its name. Only a
--- player of a game under way freezes it.
-leaveRoom :: (ConnId -> a -> Bool) -> ConnId -> RoomId -> ServerState a -> (ServerState a, [(ConnId, SocketResponse.SocketResponse view)])
-leaveRoom hasSeat connId roomId s = (remaining, (connId, SocketResponse.LeftRoom) : told)
-  where
-    seated = maybe False (hasSeat connId) (getStateInRoom roomId s)
-    recorded = if seated then recordDeparture connId roomId s else s
-    remaining = discardIfAbandoned roomId (addToLobby connId (removeFromRooms connId recorded))
+    removed = removeFromRooms connId s
+    handedOver = handOverToCpu game connId roomId s removed
+    remaining = addToLobby connId (Maybe.fromMaybe removed (snd <$> handedOver))
     told =
       broadcast (SocketResponse.PlayerLeftRoom connId (getDepartures roomId remaining)) roomId remaining
         ++ seatMessages roomId remaining
+        ++ maybe [] (\(state, _) -> broadcastState (gameView game) state roomId remaining) handedOver
 
-recordDeparture :: ConnId -> RoomId -> ServerState a -> ServerState a
-recordDeparture connId roomId s =
+-- | Gives the place of a leaver in a game under way to the computer, returning
+-- the game as it then stands. There is nothing to do if they were not playing,
+-- or if their going emptied the room.
+handOverToCpu :: Game a action view -> ConnId -> RoomId -> ServerState a -> ServerState a -> Maybe (a, ServerState a)
+handOverToCpu game connId roomId before removed = do
+  state <- getStateInRoom roomId removed
+  guard (gameHasSeat game connId state)
+  number <- seatNumber connId (getSeats roomId before)
+  let renamed = gameRenamePlayer game connId (cpuConnId number) state
+      departure = SocketResponse.Departure connId (playerName connId before)
+  pure (renamed, setStateInRoom roomId renamed (recordDeparture departure roomId removed))
+
+recordDeparture :: SocketResponse.Departure -> RoomId -> ServerState a -> ServerState a
+recordDeparture departure roomId s =
   s {departures = Map.insertWith (flip (++)) roomId [departure] (departures s)}
-  where
-    departure = SocketResponse.Departure connId (playerName connId s)
-
--- | A frozen game that nobody is in any more, not even someone away, can never
--- be seen again.
-discardIfAbandoned :: RoomId -> ServerState a -> ServerState a
-discardIfAbandoned roomId s
-  | isFrozen roomId s && null (getRoomConnIds roomId s) =
-      s
-        { rooms = Map.delete roomId (rooms s),
-          stateByRoom = Map.delete roomId (stateByRoom s),
-          departures = Map.delete roomId (departures s),
-          seatsByRoom = Map.delete roomId (seatsByRoom s)
-        }
-  | otherwise = s
 
 broadcast :: SocketResponse.SocketResponse view -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
 broadcast msg roomId nextState =

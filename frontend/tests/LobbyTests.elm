@@ -19,7 +19,7 @@ lobby =
         room =
             inRoom Nothing
     in
-    { room | seats = [ PersonSeat "two", PersonSeat "one", FreeSeat, PersonSeat "three" ] }
+    { room | seats = [ PersonSeat "two", PersonSeat "one", CpuSeat, PersonSeat "three" ] }
 
 
 apply : List Msg -> Model -> Model
@@ -37,9 +37,9 @@ person connId =
     E.object [ ( "type", E.string "Person" ), ( "connId", E.string connId ) ]
 
 
-free : E.Value
-free =
-    E.object [ ( "type", E.string "Free" ) ]
+cpu : E.Value
+cpu =
+    E.object [ ( "type", E.string "Cpu" ) ]
 
 
 seatsChanged : List E.Value -> Model -> Model
@@ -74,7 +74,7 @@ seats =
                 Expect.all
                     [ seatShows 1 [ "Seat 1", "Grace" ]
                     , seatShows 2 [ "Seat 2", "Ada" ]
-                    , seatShows 3 [ "Seat 3", "Free" ]
+                    , seatShows 3 [ "Seat 3", "CPU" ]
                     , seatShows 4 [ "Seat 4", "Edsger" ]
                     , render >> Query.findAll [ Selector.class "seat" ] >> Query.count (Expect.equal 4)
                     ]
@@ -97,8 +97,8 @@ seats =
         , test "follow what the server says" <|
             \_ ->
                 lobby
-                    |> seatsChanged [ person "one", person "two", free, free ]
-                    |> Expect.all [ seatShows 1 [ "Ada" ], seatShows 2 [ "Grace" ], seatShows 4 [ "Free" ] ]
+                    |> seatsChanged [ person "one", person "two", cpu, cpu ]
+                    |> Expect.all [ seatShows 1 [ "Ada" ], seatShows 2 [ "Grace" ], seatShows 4 [ "CPU" ] ]
         , test "are shown again after rejoining" <|
             \_ ->
                 lobby
@@ -111,7 +111,7 @@ seats =
                                 , ( "playerNamesById", E.object [ ( "one", E.string "Ada" ) ] )
                                 , ( "state", E.null )
                                 , ( "departed", E.list identity [] )
-                                , ( "seats", E.list identity [ free, free, person "one", free ] )
+                                , ( "seats", E.list identity [ cpu, cpu, person "one", cpu ] )
                                 ]
                           )
                         ]
@@ -179,7 +179,7 @@ swapping =
         , test "is called off when the seats change, so as not to move the wrong person" <|
             \_ ->
                 chosen
-                    |> seatsChanged [ person "one", person "two", free, free ]
+                    |> seatsChanged [ person "one", person "two", cpu, cpu ]
                     |> .selectedSeat
                     |> Expect.equal Nothing
         ]

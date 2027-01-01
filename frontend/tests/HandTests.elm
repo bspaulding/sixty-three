@@ -190,14 +190,6 @@ invalidation =
                     |> Expect.equal Nothing
         , test "a new deal" <|
             \_ -> poppedThen gameState |> popped |> Expect.equal Nothing
-        , test "someone leaving the game" <|
-            \_ ->
-                playing tricking
-                    |> apply [ CardSelected ace ]
-                    |> (\model -> { model | departed = [ { connId = "two", name = "Grace" } ] })
-                    |> apply [ NoOp ]
-                    |> popped
-                    |> Expect.equal Nothing
         ]
 
 

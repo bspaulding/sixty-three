@@ -1,6 +1,7 @@
-// Acceptance test: bots give up their seats for good, then four play a full
-// game through the browser UI, dropping out and rejoining along the way, and
-// agree to play again.
+// Acceptance test, through the browser UI: one bot plays a whole game against
+// three CPUs, then two as partners against two. Bots give up their seats for
+// good and CPUs take them over. Last, four play a full game, dropping out and
+// rejoining along the way, and agree to play again.
 // Exits 0 only if the game finishes, a new one starts and every invariant holds.
 const playwright = require("playwright");
 const {
@@ -288,41 +289,65 @@ const tapCards = (page, cardIds) =>
     Promise.resolve()
   );
 
-const move = (description, action) => ({ description, action });
+// `isTaken` tells from the mover's page that the server has acted on the move,
+// which matters where CPUs move in between.
+const move = (description, action, isTaken) => ({
+  description,
+  action,
+  isTaken,
+});
+
+const hasLeft = (phase) => (view) => phaseOf(view) !== phase;
+
+const noLongerHolds = (cardIds) => (view) =>
+  cardIds.every((cardId) => !view.hand.includes(cardId));
 
 function bidMove({ page }, view) {
+  // The CPUs may bid, and hand the turn back, before we look again.
+  const isTaken = (after) =>
+    phaseOf(after) !== "bid" || after.text !== view.text;
   return view.text.includes("The bid belongs to")
-    ? move("passed on the bid", () => page.click("#pass-bid"))
-    : move("bid 25", async () => {
-        await page.fill("#enter-bid", "25");
-        // Let the app re-render with the new bid before submitting it.
-        await nextFrame(page);
-        await page.click("#submit-bid");
-      });
+    ? move("passed on the bid", () => page.click("#pass-bid"), isTaken)
+    : move(
+        "bid 25",
+        async () => {
+          await page.fill("#enter-bid", "25");
+          // Let the app re-render with the new bid before submitting it.
+          await nextFrame(page);
+          await page.click("#submit-bid");
+        },
+        isTaken
+      );
 }
 
 function pickTrumpMove({ page }) {
   const suit = randomSuit();
-  return move(`picked ${suit} as trump`, () =>
-    page.click(`#select-trump-${suit}`)
+  return move(
+    `picked ${suit} as trump`,
+    () => page.click(`#select-trump-${suit}`),
+    hasLeft("pickTrump")
   );
 }
 
-// Partners sit opposite each other.
-const partnerOf = (player, players) => {
-  const partner = SEATING[(SEATING.indexOf(player.name) + 2) % SEATING.length];
+// Partners sit opposite each other. A CPU partner has no page to look at.
+const partnerOf = (player, players, seating) => {
+  const partner = seating[(seating.indexOf(player.name) + 2) % seating.length];
   return players.find(({ name }) => name === partner);
 };
 
-async function discardMove(player, view, players) {
+async function discardMove(player, view, partner) {
   const { page } = player;
   if (view.hand.length === LARGEST_HAND) await assertWholeHandInReach(player);
-  const partnerHand = (await snapshot(partnerOf(player, players).page)).hand;
+  const partnerHand = partner ? (await snapshot(partner.page)).hand : [];
   const { kind, cards } = chooseShedding(view.trump, view.hand, partnerHand);
-  return move(`chose to ${kind} ${cards.join(", ")}`, async () => {
-    await tapCards(page, cards);
-    await page.click(`#${kind}-cards`);
-  });
+  return move(
+    `chose to ${kind} ${cards.join(", ")}`,
+    async () => {
+      await tapCards(page, cards);
+      await page.click(`#${kind}-cards`);
+    },
+    noLongerHolds(cards)
+  );
 }
 
 async function assertWholeHandInReach(player) {
@@ -400,10 +425,14 @@ async function playMove(player, view) {
     );
   }
   const cardId = chooseCardToPlay(view.trump, view.hand);
-  return move(`played ${cardId}`, async () => {
-    await popToConfirm(player, cardId, view.hand);
-    await player.page.click("#confirm-play");
-  });
+  return move(
+    `played ${cardId}`,
+    async () => {
+      await popToConfirm(player, cardId, view.hand);
+      await player.page.click("#confirm-play");
+    },
+    noLongerHolds([cardId])
+  );
 }
 
 const MOVES = {
@@ -499,8 +528,10 @@ const unconfirmedNames = async (players) => {
 };
 
 function confirmMove({ page }) {
-  return move("confirmed the end of the round", () =>
-    page.click("#confirm-round")
+  return move(
+    "confirmed the end of the round",
+    () => page.click("#confirm-round"),
+    hasLeft("confirm")
   );
 }
 
@@ -698,63 +729,11 @@ async function leaveRoom(player) {
   await assertOutOfRoom(player, "left");
 }
 
-const CONTROLS = [
-  "#start-game",
-  ".seat",
-  "#enter-bid",
-  "#submit-bid",
-  "#pass-bid",
-  "#discard-cards",
-  "#confirm-round",
-  "#play-again",
-  ".card",
-];
-
-// Each is told who left, and offered nothing but leaving.
-async function assertFrozen(players, gone) {
-  const notice = `${gone} left the game, so it cannot continue.`;
-  await players.reduce(async (previous, player) => {
-    await previous;
-    if (!(await shows(player.page, notice))) {
-      throw await failure([player], `it to say "${notice}"`, "it does not");
-    }
-    const offered = await countOf(player.page, CONTROLS.join(", "));
-    const leave = await countOf(player.page, "#leave-game");
-    if (offered > 0 || leave !== 1) {
-      throw await failure(
-        [player],
-        "nothing to do but leave",
-        `it has ${offered} controls or cards of the game`
-      );
-    }
-  }, Promise.resolve());
-}
-
 async function enterRoom(player, roomId) {
   await player.page.fill('input[name="room-id"]', roomId);
   await player.page.click("#join-room");
   await player.page.waitForSelector("#room-id");
 }
-
-async function createRoom(player) {
-  await player.page.click("#create-room");
-  return player.page.locator("#room-id").innerText();
-}
-
-const joinEach = (players, roomId) =>
-  players.reduce(async (previous, player) => {
-    await previous;
-    await enterRoom(player, roomId);
-  }, Promise.resolve());
-
-const newPlayers = (browser, names, roomId) =>
-  names.reduce(
-    async (previous, name) => [
-      ...(await previous),
-      (await joinPlayer(browser, name, roomId)).player,
-    ],
-    Promise.resolve([])
-  );
 
 // The first player starts, and all are dealt a new game.
 async function startGame(players) {
@@ -787,64 +766,10 @@ async function assertLeavingBeforeStart(players, roomId) {
   if (!gone) {
     throw await failure([host], `"${last.name}" to be gone`, "it is listed");
   }
-  await assertSeated(players.slice(0, 3), [...names.slice(0, 3), "Free"]);
+  await assertSeated(players.slice(0, 3), [...names.slice(0, 3), "CPU"]);
   await enterRoom(last, roomId);
   await assertSeated(players, names);
   console.log(`${last.name} left before the start, and joined again`);
-}
-
-// One leaves a game under way. Both they and the three left behind must be able
-// to go on to a new game, and neither hears from the other again.
-async function assertLeaving(browser) {
-  const players = await joinPlayers(browser);
-  const [host, leaver, second, fourth] = players;
-  const roomId = await host.page.locator("#room-id").innerText();
-  await assertLeavingBeforeStart(players, roomId);
-  await startGame(players);
-  await makeOneBid(players);
-
-  await cancelLeaving(leaver);
-  await leaveRoom(leaver);
-  await assertFrozen([host, second, fourth], leaver.name);
-  await reload(host);
-  await leaver.page.reload();
-  await assertOutOfRoom(leaver, "left and reloaded");
-  console.log(`${leaver.name} left mid game, and stayed out after reloading`);
-
-  const heard = leaver.messages.length;
-  await leaveRoom(second);
-  await assertFrozen([host, fourth], `${leaver.name} and ${second.name}`);
-  if (leaver.messages.length !== heard) {
-    throw await failure(
-      [leaver],
-      "to hear no more of the room it left",
-      `it was sent ${JSON.stringify(leaver.messages.slice(heard))}`
-    );
-  }
-
-  await leaver.page.fill('input[name="room-id"]', roomId);
-  await leaver.page.click("#join-room");
-  if (!(await shows(leaver.page, "has ended because a player left"))) {
-    throw await failure([leaver], "not to get back in", "it was not refused");
-  }
-
-  const ownRoom = await createRoom(leaver);
-  const joiners = await newPlayers(browser, ["five", "six", "seven"], ownRoom);
-  await startGame([leaver, ...joiners]);
-  console.log(`${leaver.name} started a new game`);
-
-  await leaveRoom(host);
-  await leaveRoom(fourth);
-  const nextRoom = await createRoom(host);
-  await joinEach([second, fourth], nextRoom);
-  const [eighth] = await newPlayers(browser, ["eight"], nextRoom);
-  await startGame([host, second, fourth, eighth]);
-  await assertNoErrors([leaver, ...joiners]);
-  console.log("those left behind started a new game too");
-
-  await Promise.all(
-    [...players, ...joiners, eighth].map((p) => p.context.close())
-  );
 }
 
 // Returns { kind: "waiting" | "moved" | "gameOver" }; failures are thrown.
@@ -861,7 +786,8 @@ async function nextMove(player, players) {
     throw await failure([player], "a game screen", "it shows something else");
   }
 
-  const { description, action } = await MOVES[phase](player, view, players);
+  const partner = partnerOf(player, players, SEATING);
+  const { description, action } = await MOVES[phase](player, view, partner);
   const pending = await unconfirmedNames(players);
   await sendAndSync(player, players, description, action);
   console.log(`${player.name} ${description}`);
@@ -883,6 +809,300 @@ async function nextMove(player, players) {
   await assertRoundBoundary(players, phase, pending);
 
   return { kind: "moved", phase, pending: pending.length };
+}
+
+// ---- Games against CPUs ----
+
+// Every message any of them has been sent, which grows as long as the game
+// goes on.
+const heardBy = (players) =>
+  players.reduce((total, { messages }) => total + messages.length, 0);
+
+// Makes the player's move, if they have one, and waits for their page to show
+// that it was taken. Resolves to whether there was one.
+async function moveAmongCpus(player, players, seating) {
+  await player.page.bringToFront();
+  const view = await snapshot(player.page);
+  const phase = phaseOf(view);
+  if (phase === "gameOver" || phase.startsWith("wait")) return false;
+  if (!MOVES[phase]) {
+    throw await failure([player], "a game screen", "it shows something else");
+  }
+
+  const partner = partnerOf(player, players, seating);
+  const { description, action, isTaken } = await MOVES[phase](
+    player,
+    view,
+    partner
+  );
+  const seen = player.messages.length;
+  // A CPU's move would clear an error from the page, so read the messages.
+  const rejection = () =>
+    player.messages.slice(seen).find((m) => m.type === "ErrorResponse");
+  try {
+    await action();
+  } catch (error) {
+    throw await failure(
+      [player],
+      `the controls to work so that it ${description}`,
+      `using them failed: ${reasonOf(error)}`
+    );
+  }
+  const answered = await eventually(
+    async () => rejection() || isTaken(await snapshot(player.page))
+  );
+  if (rejection() || !answered) {
+    throw await failure(
+      [player],
+      `the game to go on after it ${description}`,
+      rejection() ? `it was refused: ${rejection().payload}` : "it did not"
+    );
+  }
+  console.log(`${player.name} ${description}`);
+  await assertNoErrors(players);
+  return true;
+}
+
+// Plays the people's moves, leaving the rest to the CPUs, until `isDone`.
+async function playAmongCpus(
+  players,
+  seating,
+  isDone,
+  { moves = 0, heard = 0, heardAt = Date.now() } = {}
+) {
+  if (await isDone(await snapshots(players))) return;
+
+  const made = await players.reduce(
+    async (previous, player) =>
+      (await previous) +
+      Number(await moveAmongCpus(player, players, seating)),
+    Promise.resolve(0)
+  );
+  if (moves + made > MAX_MOVES) {
+    throw await failure(
+      players,
+      `to be done within ${MAX_MOVES} moves`,
+      "it is still going"
+    );
+  }
+  const now = heardBy(players);
+  if (now === heard && made === 0) {
+    if (Date.now() - heardAt > TIMEOUT_MS) {
+      throw await failure(
+        players,
+        "the CPUs to move, or someone to have a move",
+        `nothing happened for ${TIMEOUT_MS}ms`
+      );
+    }
+    await sleep(POLL_MS);
+  }
+  return playAmongCpus(players, seating, isDone, {
+    moves: moves + made,
+    heard: now,
+    heardAt: now === heard ? heardAt : Date.now(),
+  });
+}
+
+const isGameOver = (views) => views.every((view) => view.winner !== "");
+
+// A new game has no score. The CPUs may already be bidding in it.
+const isNewGame = (views) =>
+  views.every(
+    (view) =>
+      view.winner === "" &&
+      view.scores.join() === "0,0" &&
+      view.roundScores.length === 0 &&
+      view.hand.length >= DEALT_SIZE
+  );
+
+// The first round has been scored, and the next one dealt.
+const isSecondRound = (views) =>
+  views.every(
+    (view) =>
+      view.scores.join() !== "0,0" &&
+      view.roundScores.length === 0 &&
+      view.hand.length > 0
+  );
+
+// Who the page names as winners when the seats hold these.
+const winnersOf = (seated, [odds, evens]) => {
+  const [first, third] = seated.filter(
+    (_name, seat) => seat % 2 === (odds > evens ? 0 : 1)
+  );
+  return `${first} and ${third} win!`;
+};
+
+// What the game calls whoever is in each seat.
+const inGameNames = (seating) =>
+  seating.map((name, index) => (name === "CPU" ? `CPU ${index + 1}` : name));
+
+// A whole game to its result, then another once the people ask to play again.
+async function playAGame(players, seating) {
+  await playAmongCpus(players, seating, isGameOver);
+  const views = await snapshots(players);
+  const { scores } = views[0];
+  const expected = winnersOf(inGameNames(seating), scores);
+  const bad = views.findIndex(
+    (view) =>
+      view.winner !== expected || view.scores.join() !== scores.join()
+  );
+  if (bad >= 0 || Math.max(...scores) < WINNING_SCORE) {
+    throw await failure(
+      players,
+      `everyone to see "${expected}" at ${scores.join(" to ")}`,
+      "they do not"
+    );
+  }
+  await players.reduce(async (previous, player) => {
+    await previous;
+    await player.page.click("#play-again");
+  }, Promise.resolve());
+  if (!(await eventually(async () => isNewGame(await snapshots(players))))) {
+    throw await failure(
+      players,
+      "a new game once the people and the CPUs agreed",
+      "none was dealt"
+    );
+  }
+  await assertNoErrors(players);
+  return `${scores.join(" to ")}, ${expected}`;
+}
+
+const pressStart = ({ page }) => page.click("#start-game");
+
+async function assertDealt(players) {
+  const dealt = async () =>
+    (await snapshots(players)).every((view) => view.hand.length >= DEALT_SIZE);
+  if (!(await eventually(dealt))) {
+    throw await failure(players, "a hand each", "none was dealt");
+  }
+}
+
+// One person on a phone, and CPUs in the other seats from the start.
+async function assertPlayingAlone(browser) {
+  const { player } = await joinPlayer(browser, "solo");
+  const seating = ["solo", "CPU", "CPU", "CPU"];
+  await assertSeated([player], seating);
+  await pressStart(player);
+  await assertDealt([player]);
+  const result = await playAGame([player], seating);
+  console.log(`one played a whole game against three CPUs: ${result}`);
+  await player.context.close();
+}
+
+// Two people, who swap one of them with a CPU so as to be partners.
+async function assertPlayingAsPartners(browser) {
+  const { player: host, roomId } = await joinPlayer(browser, "one");
+  const { player: guest } = await joinPlayer(browser, "two", roomId);
+  const players = [host, guest];
+  await assertSeated(players, ["one", "two", "CPU", "CPU"]);
+  await guest.page.click("#seat-2");
+  await guest.page.click("#seat-3");
+  const seating = ["one", "CPU", "two", "CPU"];
+  await assertSeated(players, seating);
+  await pressStart(guest);
+  await assertDealt(players);
+  const result = await playAGame(players, seating);
+  console.log(`two partners played a whole game against two CPUs: ${result}`);
+  await Promise.all(players.map((p) => p.context.close()));
+}
+
+// ---- Leaving for good ----
+
+// Each is told who left, and may leave too.
+async function assertTold(players, notice) {
+  await players.reduce(async (previous, player) => {
+    await previous;
+    const told = await eventually(
+      async () =>
+        (await player.page.locator(".departed").allInnerTexts()).join() ===
+        notice
+    );
+    if (!told || (await countOf(player.page, "#leave-game")) !== 1) {
+      throw await failure(
+        [player],
+        `it to say "${notice}" and offer leaving`,
+        "it does not"
+      );
+    }
+  }, Promise.resolve());
+}
+
+// Two of four leave a game under way. CPUs take their seats, and the other two
+// play on. Those who left hear no more of it.
+async function assertLeaving(browser) {
+  const players = await joinPlayers(browser);
+  const [host, leaver, second, fourth] = players;
+  const roomId = await host.page.locator("#room-id").innerText();
+  await assertLeavingBeforeStart(players, roomId);
+  await startGame(players);
+  await makeOneBid(players);
+
+  await cancelLeaving(leaver);
+  await leaveRoom(leaver);
+  const heard = leaver.messages.length;
+  await assertTold(
+    [host, second, fourth],
+    `${leaver.name} left the game. A CPU is playing their seat.`
+  );
+  await reload(host);
+  await leaver.page.reload();
+  await assertOutOfRoom(leaver, "left and reloaded");
+  console.log(`${leaver.name} left mid game, and a CPU took over`);
+
+  await leaveRoom(second);
+  await assertTold(
+    [host, fourth],
+    `${leaver.name} and ${second.name} left the game. CPUs are playing their seats.`
+  );
+  await playAmongCpus(
+    [host, fourth],
+    [host.name, "CPU", "CPU", fourth.name],
+    isSecondRound
+  );
+  await assertNoErrors([host, fourth]);
+  console.log("the two left played on against CPUs");
+  // Reloading greets the new socket, and that is all it is sent.
+  const greetings = ["IdentifyConnection", "SessionToken", "Resumed"];
+  const since = leaver.messages
+    .slice(heard)
+    .filter(({ type }) => !greetings.includes(type));
+  if (since.length > 0) {
+    throw await failure(
+      [leaver],
+      "to hear no more of the room it left",
+      `it was sent ${JSON.stringify(since)}`
+    );
+  }
+
+  await enterRoom(leaver, roomId);
+  if (!(await shows(leaver.page, "there is no seat for you"))) {
+    throw await failure([leaver], "only to watch", "it was given a seat");
+  }
+  // Someone who comes to watch is told who left before they came.
+  await assertTold(
+    [leaver],
+    `${leaver.name} and ${second.name} left the game. CPUs are playing their seats.`
+  );
+
+  await leaveRoom(host);
+  await leaveRoom(fourth);
+  const everyone = [leaver, second, host, fourth].map(({ name }) => name);
+  await assertTold(
+    [leaver],
+    `${everyone.slice(0, 3).join(", ")}, and ${everyone[3]} left the game. ` +
+      "Nobody is playing it now, so it has stopped."
+  );
+  console.log("a watcher was told who left, and that play had stopped");
+  await leaveRoom(leaver);
+  await leaver.page.fill('input[name="room-id"]', roomId);
+  await leaver.page.click("#join-room");
+  if (!(await shows(leaver.page, "No room with id"))) {
+    throw await failure([leaver], "the room to be gone", "it is not");
+  }
+  console.log("the room was dropped once everyone had left it");
+
+  await Promise.all(players.map((p) => p.context.close()));
 }
 
 // ---- Tabs ----
@@ -1201,6 +1421,8 @@ const LOBBY_REJOINS = [
 
 async function runTest(browser) {
   await assertBadTokenDiscarded(browser);
+  await assertPlayingAlone(browser);
+  await assertPlayingAsPartners(browser);
   await assertLeaving(browser);
   // The rejoins must restore the swapped seats.
   const players = await LOBBY_REJOINS.reduce(

@@ -34,7 +34,7 @@ testInitializer _ = Right . TestState
 request :: SocketId -> SocketRequest () -> Server -> (Server, Sent)
 request = handleRequest testGame (mkStdGen 1)
   where
-    testGame = Game testReducer testInitializer TestView (\_ _ -> True) 4
+    testGame = Game testReducer testInitializer TestView (\_ _ -> True) 4 (\_ _ s -> s) (\_ _ -> Nothing)
 
 sending :: SocketId -> SocketRequest () -> Server -> Server
 sending sid r = fst . request sid r
@@ -95,7 +95,7 @@ spec = describe "sessions" $ do
                          snapshotPlayerNames = bothNames,
                          snapshotState = TestView "ada" <$> getStateInRoom "lcbg" (serverState started),
                          snapshotDeparted = [],
-                         snapshotSeats = [PersonSeat "ada", PersonSeat "grace", FreeSeat, FreeSeat]
+                         snapshotSeats = [PersonSeat "ada", PersonSeat "grace", CpuSeat, CpuSeat]
                        }
                  ]
 
@@ -127,16 +127,16 @@ spec = describe "sessions" $ do
     outputs `shouldBe` [(("new", ()), ResumeRejected)]
     attachedConnId "new" next `shouldBe` Just "new"
 
-  it "does not seat an absent player when the game starts" $ do
+  it "does not start without a seated player who is away" $ do
     let outputs = snd (request "grace" (InitRoom "lcbg") (disconnect "ada" lobbyOfTwo))
-    to "grace" outputs `shouldBe` [State (TestView "grace" (TestState ["grace"]))]
+    to "grace" outputs `shouldBe` [ErrorResponse "Cannot start while Ada is disconnected."]
 
   it "does not change the seating order when a player rejoins" $ do
     let resumed = sending "new" (resumeFrom "ada" "tab" False) (open "new" (disconnect "ada" lobbyOfTwo))
     getRoomConnIds "lcbg" (serverState resumed)
       `shouldBe` getRoomConnIds "lcbg" (serverState lobbyOfTwo)
     let outputs = snd (request "new" (InitRoom "lcbg") resumed)
-    to "new" outputs `shouldBe` [State (TestView "ada" (TestState ["ada", "grace"]))]
+    to "new" outputs `shouldBe` [State (TestView "ada" (TestState ["ada", "grace", "cpu-3", "cpu-4"]))]
 
   it "counts a rejoined player as still in their room" $ do
     let resumed = sending "new" (resumeFrom "ada" "tab" False) reloaded
