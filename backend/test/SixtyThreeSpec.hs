@@ -83,7 +83,8 @@ instance Arbitrary GameAction where
         -- TODO: state prop here, can't discard cards you don't have!
         GameAction.Discard <$> arbitrary,
         -- TODO: state prop here, can't pass cards you don't have!
-        PassCards <$> arbitrary
+        PassCards <$> arbitrary,
+        return Confirm
       ]
 
 gameOverState :: GameState
@@ -103,6 +104,7 @@ classifyAction a =
     PickTrump _ -> "PickTrump"
     GameAction.Discard _ -> "Discard"
     PassCards _ -> "PassCards"
+    Confirm -> "Confirm"
 
 prop_game_over :: Player -> GameAction -> Property
 prop_game_over player action =
@@ -279,7 +281,7 @@ spec = do
       (state >>= redeal) `shouldBe` alreadyDealt
 
     it "deals the next round when a round finishes" $ do
-      let state = playAllTricks (playAllDiscards trumpPicked)
+      let state = confirmAll (playAllTricks (playAllDiscards trumpPicked))
       length (previousRounds state) `shouldBe` 1
       map length (Map.elems (hands state)) `shouldBe` [12, 12, 12, 12]
       redeal state `shouldBe` alreadyDealt
@@ -477,10 +479,58 @@ spec = do
 
       it "opens bidding again in the next round" $ do
         let trumpPicked = afterDeal [(PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
-        let nextRound = playAllTricks (playAllDiscards trumpPicked)
+        let nextRound = confirmAll (playAllTricks (playAllDiscards trumpPicked))
         let opener = getCurrentPlayer nextRound
         getBid <$> reducerSafe nextRound (opener, Bid 25) `shouldBe` Right (Just (opener, 25))
         reducerSafe nextRound (opener, BidPass) `shouldSatisfy` either (const False) (const True)
+
+  describe "between rounds" $ do
+    let trumpPicked = playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
+    let finished = playAllTricks (playAllDiscards trumpPicked)
+    let confirmBy = foldl (\state player -> reducer state (player, Confirm))
+    let stillToConfirm = fmap finishedStillToConfirm . summaryFinishedRound . summarize
+    let handsOf state = map (length . (`getHand` state)) players
+
+    it "keeps the finished round on show after the last card" $ do
+      handsOf finished `shouldBe` [0, 0, 0, 0]
+      length (getTricks finished) `shouldBe` 6
+      getTrump finished `shouldBe` Just Hearts
+      getBid finished `shouldBe` getBid trumpPicked
+      dealer finished `shouldBe` dealer trumpPicked
+      length (previousRounds finished) `shouldBe` 1
+      summaryTrick (summarize finished) `shouldSatisfy` Maybe.isJust
+      summaryFinishedRound (summarize finished)
+        `shouldBe` fmap (\scored -> FinishedRound (calcRoundScore scored) players) (getLastRound finished)
+
+    it "deals the next hand only once all four have confirmed" $ do
+      let three = confirmBy finished [PlayerThree, PlayerOne, PlayerFour]
+      stillToConfirm three `shouldBe` Just [PlayerTwo]
+      handsOf three `shouldBe` [0, 0, 0, 0]
+      getTricks three `shouldBe` getTricks finished
+      let next = confirmBy three [PlayerTwo]
+      handsOf next `shouldBe` [12, 12, 12, 12]
+      getTricks next `shouldBe` []
+      getTrump next `shouldBe` Nothing
+      getBid next `shouldBe` Nothing
+      dealer next `shouldBe` enumNext (dealer finished)
+      getCurrentPlayer next `shouldBe` enumNext (dealer next)
+      previousRounds next `shouldBe` previousRounds finished
+      summaryFinishedRound (summarize next) `shouldBe` Nothing
+
+    it "ignores a second confirmation from the same player" $ do
+      let once = confirmBy finished [PlayerTwo]
+      reducerSafe once (PlayerTwo, Confirm) `shouldBe` Right once
+
+    it "rejects every other action while waiting" $ do
+      let waiting = confirmBy finished [PlayerOne]
+      let card = FaceCard Hearts Ace
+      let actions = [Deal, BidPass, Bid 30, PickTrump Spades, Play card, GameAction.Discard [], PassCards []]
+      mapM_
+        (\move -> reducerSafe waiting move `shouldSatisfy` either (const True) (const False))
+        [(player, action) | player <- players, action <- actions]
+
+    it "ignores a confirmation when no round is waiting" $
+      reducerSafe trumpPicked (PlayerOne, Confirm) `shouldBe` Right trumpPicked
 
   describe "passing cards" $ do
     let trumpPicked = playGame [(dealer initialGameState, Deal), (PlayerOne, BidPass), (PlayerTwo, BidPass), (PlayerThree, BidPass), (PlayerFour, PickTrump Hearts)]
@@ -679,7 +729,7 @@ spec = do
         rejects taken
 
       it "allows discarding again in the next round" $ do
-        let nextRound = playAllTricks shed
+        let nextRound = confirmAll (playAllTricks shed)
         let bidding = reducer nextRound (getCurrentPlayer nextRound, Bid 126)
         let picked = reducer bidding (getCurrentPlayer bidding, PickTrump Hearts)
         reducerSafe picked (getCurrentPlayer picked, GameAction.Discard []) `shouldSatisfy` isRight
@@ -939,6 +989,9 @@ getNextCardToPlay maybeTrump hand = Prelude.head $ trumpCards ++ notTrumpCards
     trumpCards = filter (isTrumpMaybe maybeTrump) hand
     notTrumpCards = filter (not . (isTrumpMaybe maybeTrump)) hand
 
+confirmAll :: GameState -> GameState
+confirmAll state = foldl (\s player -> reducer s (player, Confirm)) state players
+
 playTurn :: GameState -> GameState
 playTurn state = reducer state (player, Play card)
   where
@@ -1060,9 +1113,10 @@ playRound dealt =
     `andThen` \picked ->
       playUntil 200 getAllPlayersDiscarded chooseShed picked `andThen` \shed ->
         playUntil 24 isScored choosePlay shed `andThen` \end ->
-          pure $ case getLastRound end of
-            Nothing -> Left "the round was not scored"
-            Just (_, scores) -> Right (RoundLog dealt picked shed scores, end)
+          case getLastRound end of
+            Nothing -> pure (Left "the round was not scored")
+            Just (_, scores) ->
+              fmap ((,) (RoundLog dealt picked shed scores)) <$> confirmRound end
   where
     isScored state = length (previousRounds state) > length (previousRounds dealt)
 
@@ -1089,11 +1143,26 @@ playUntil movesLeft done chooseMove state
           pure (Left (show move <> " gave the wrong trick summary at " <> show state))
         | otherwise -> playUntil (movesLeft - 1) done chooseMove moved
 
--- The trick a move finishes, scored with the card that led it. The last trick
--- of a round is not reported: the round is scored and the tricks cleared.
+-- Unless the game is over, everyone confirms in a random order, some twice,
+-- and nothing but the fourth player's confirmation may change the cards.
+confirmRound :: GameState -> Gen (Either String GameState)
+confirmRound end
+  | getGameOver end = pure (Right end)
+  | otherwise = confirmInOrder <$> Test.QuickCheck.shuffle players <*> sublistOf players
+  where
+    confirmInOrder order eager =
+      let (early, final) = List.splitAt 3 order
+          repeats = filter (`elem` early) eager
+       in foldM confirmOne end (early <> repeats) >>= \waiting ->
+            if any (not . null . (`getHand` waiting)) players || getTricks waiting /= getTricks end
+              then Left ("the next hand came before everyone confirmed at " <> show waiting)
+              else foldM confirmOne waiting final
+    confirmOne state player = reducerSafe state (player, Confirm)
+
+-- The trick a move finishes, scored with the card that led it.
 expectedTrick :: GameState -> (Player, GameAction) -> Maybe TrickSummary
 expectedTrick state (player, Play card)
-  | Map.size trick == 4 && any (not . null . (`getHand` state)) (filter (/= player) players) =
+  | Map.size trick == 4 =
     uncurry TrickSummary . scoreTrickLed <$> getTrump state
   where
     trick = Map.insert player card (cardsInPlay state)

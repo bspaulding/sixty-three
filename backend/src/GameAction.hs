@@ -14,6 +14,8 @@ data GameAction
   | PickTrump Suit
   | Discard [Card]
   | PassCards [Card]
+  | -- | The player is done looking at the finished round.
+    Confirm
   deriving (Eq, Generic, Show)
 
 options :: Options

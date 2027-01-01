@@ -8,6 +8,7 @@ import qualified Data.Map as Map
 import GameState
 import Player
 import PlayerView
+import GameAction
 import SixtyThree
 import Test.Hspec
 
@@ -41,6 +42,9 @@ lastCardPlayed :: Integer -> Integer -> GameState
 lastCardPlayed odds evens =
   (scored odds evens) {currentBid = Just (PlayerOne, 25), trump = Just Spades}
 
+confirmAll :: GameState -> GameState
+confirmAll state = foldl (\s player -> reducer s (player, Confirm)) state players
+
 spec :: Spec
 spec = do
   describe "the winner" $ do
@@ -60,7 +64,7 @@ spec = do
       getGameOver (scored 210 210) `shouldBe` False
 
     it "deals another round when a round ends in a tie at 200 or more" $ do
-      let next = maybeFinishRound (lastCardPlayed 235 210)
+      let next = confirmAll (maybeFinishRound (lastCardPlayed 235 210))
       getTotalScore next `shouldBe` (210, 210)
       map (length . (`getHand` next)) players `shouldBe` [12, 12, 12, 12]
 
@@ -68,6 +72,12 @@ spec = do
       let next = maybeFinishRound (lastCardPlayed 230 210)
       getWinner next `shouldBe` Just TeamTwoFour
       map (length . (`getHand` next)) players `shouldBe` [0, 0, 0, 0]
+      confirmAll next `shouldBe` next
+
+    it "shows the round that ends the game, with nobody left to confirm" $ do
+      let next = maybeFinishRound (lastCardPlayed 230 210)
+      summaryFinishedRound (summarize next)
+        `shouldBe` Just (FinishedRound (-25, 0) [])
 
   describe "double 63" $ do
     it "scores the bidding team double when it takes all 63 points" $ do
@@ -85,7 +95,7 @@ spec = do
 
   describe "summarize" $ do
     it "starts at no score, no winner and a game in progress" $
-      summarize initialGameState `shouldBe` Summary (0, 0) Nothing Nothing
+      summarize initialGameState `shouldBe` Summary (0, 0) Nothing Nothing Nothing
 
     it "totals the score of each team" $ do
       let state = initialGameState {previousRounds = [roundWith (PlayerOne, 25) 40 23, roundWith (PlayerTwo, 30) 40 23]}
@@ -110,6 +120,7 @@ spec = do
           ( object
               [ "teamScores" .= [0 :: Int, 0],
                 "winner" .= Null,
-                "trick" .= object ["takenBy" .= ("PlayerTwo" :: String), "trickPoints" .= (40 :: Int)]
+                "trick" .= object ["takenBy" .= ("PlayerTwo" :: String), "trickPoints" .= (40 :: Int)],
+                "finishedRound" .= Null
               ]
           )

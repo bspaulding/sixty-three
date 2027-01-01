@@ -17,6 +17,7 @@ import Session exposing (Session, Status(..))
 import Set exposing (Set)
 import String
 import Suit exposing (Suit(..))
+import Summary
 import Team exposing (Team)
 import Tuple
 import WSMessage
@@ -123,6 +124,7 @@ midGameInitState =
                 { teamScores = ( 0, 0 )
                 , winner = Nothing
                 , trick = Just { takenBy = PlayerFour, trickPoints = 16 }
+                , finishedRound = Nothing
                 }
             }
     , debugMode = True
@@ -513,16 +515,17 @@ finishedTrickView model state =
             text ""
 
 
-scoreView : GameState.GameState -> Html Msg
+scoreView : GameState.GameState -> Html msg
 scoreView state =
-    let
-        ( teamOddScore, teamEvenScore ) =
-            state.summary.teamScores
-    in
-    div [ class "scores" ]
+    teamScoresTable "scores" "Score" state.summary.teamScores
+
+
+teamScoresTable : String -> String -> ( Int, Int ) -> Html msg
+teamScoresTable tableClass title ( teamOddScore, teamEvenScore ) =
+    div [ class tableClass ]
         [ table []
             [ thead []
-                [ tr [] [ th [ colspan 2 ] [ text "Score" ] ]
+                [ tr [] [ th [ colspan 2 ] [ text title ] ]
                 , tr []
                     [ th [] [ text "Player 1/3" ]
                     , th [] [ text "Player 2/4" ]
@@ -540,16 +543,19 @@ scoreView state =
 
 gameView : Model -> GamePlayer -> GameState.GameState -> Html Msg
 gameView model player state =
-    case state.summary.winner of
-        Just winner ->
-            gameOverView model winner state
+    case ( state.summary.winner, state.summary.finishedRound ) of
+        ( Just winner, _ ) ->
+            gameOverView model player winner state
 
-        Nothing ->
+        ( Nothing, Just finished ) ->
+            roundOverView model player finished state
+
+        ( Nothing, Nothing ) ->
             roundView model player state
 
 
-gameOverView : Model -> Team -> GameState.GameState -> Html Msg
-gameOverView model winner state =
+gameOverView : Model -> GamePlayer -> Team -> GameState.GameState -> Html Msg
+gameOverView model player winner state =
     let
         ( first, second ) =
             Team.seats winner
@@ -559,19 +565,87 @@ gameOverView model winner state =
         , text "Game is Over!"
         , div [ class "winning-team" ]
             [ text (playerName model first ++ " and " ++ playerName model second ++ " win!") ]
+        , case state.summary.finishedRound of
+            Just finished ->
+                lastTrickView model player finished state
+
+            Nothing ->
+                text ""
         ]
+
+
+roundOverView : Model -> GamePlayer -> Summary.FinishedRound -> GameState.GameState -> Html Msg
+roundOverView model player finished state =
+    div []
+        [ scoreView state
+        , bidView model state
+        , trumpView state
+        , lastTrickView model player finished state
+        , confirmView model player finished.stillToConfirm
+        ]
+
+
+{-| How a round ended: who took the last trick, its cards, and the round's score.
+-}
+lastTrickView : Model -> GamePlayer -> Summary.FinishedRound -> GameState.GameState -> Html Msg
+lastTrickView model player finished state =
+    div []
+        [ div [ class "winning-player" ] [ finishedTrickView model state ]
+        , cardsInPlayView player (Maybe.withDefault Dict.empty (List.head state.tricks))
+        , roundScoreView finished.roundScores
+        ]
+
+
+roundScoreView : ( Int, Int ) -> Html msg
+roundScoreView scores =
+    teamScoresTable "round-scores" "This round" scores
+
+
+confirmView : Model -> GamePlayer -> List GamePlayer -> Html Msg
+confirmView model player stillToConfirm =
+    div []
+        [ if List.member player stillToConfirm then
+            button [ id "confirm-round", onClick (TakeGameAction Confirm) ] [ text "Continue to the next hand" ]
+
+          else
+            div [] [ text "Waiting for the others to continue." ]
+        , div [ class "still-to-confirm" ]
+            [ text ("Still to confirm: " ++ String.join ", " (List.map (playerName model) stillToConfirm)) ]
+        ]
+
+
+bidView : Model -> GameState.GameState -> Html msg
+bidView model state =
+    case state.currentBid of
+        Nothing ->
+            div [] [ text "No one has bid yet." ]
+
+        Just ( bidPlayer, bid ) ->
+            div [] [ text <| "The bid belongs to " ++ playerName model bidPlayer ++ " at " ++ String.fromInt bid ]
+
+
+trumpView : GameState.GameState -> Html msg
+trumpView state =
+    case state.trump of
+        Nothing ->
+            text ""
+
+        Just suit ->
+            div [] (trumpName suit)
+
+
+trumpName : Suit -> List (Html msg)
+trumpName suit =
+    [ text "trump is "
+    , span [ id "trump-suit" ] [ text <| Suit.toString suit ]
+    ]
 
 
 roundView : Model -> GamePlayer -> GameState.GameState -> Html Msg
 roundView model player state =
     div []
         [ scoreView state
-        , case state.currentBid of
-            Nothing ->
-                div [] [ text "No one has bid yet." ]
-
-            Just ( bidPlayer, bid ) ->
-                div [] [ text <| "The bid belongs to " ++ playerName model bidPlayer ++ " at " ++ String.fromInt bid ]
+        , bidView model state
         , if GameState.biddingOver state then
             case state.trump of
                 Nothing ->
@@ -582,10 +656,9 @@ roundView model player state =
                         div [] [ text "ok, bidding is over! waiting on trump to be selected" ]
 
                 Just suit ->
-                    div []
-                        [ text <| "trump is "
-                        , span [id "trump-suit"] [text <| Suit.toString suit]
-                        , if List.length (Maybe.withDefault [] (Dict.get (GamePlayer.toString player) state.hands)) <= 6 then
+                    div [] <|
+                        trumpName suit
+                        ++ [ if List.length (Maybe.withDefault [] (Dict.get (GamePlayer.toString player) state.hands)) <= 6 then
                             if GameState.allPlayersDiscarded state then
                                 let
                                     cardsInPlay =
@@ -616,7 +689,7 @@ roundView model player state =
 
                           else
                             div [] [ text "click on cards to select them" ]
-                        ]
+                           ]
 
           else if state.playerInControl == player then
             bidFormView model.tempBid
@@ -678,7 +751,7 @@ cardsInPlayView povPlayer cardByPlayer =
                 div []
                     [ case Dict.get (GamePlayer.toString p) cardByPlayer of
                         Just card ->
-                            cardView (\_ -> False) card
+                            cardElement [ class "not-selected" ] card
 
                         Nothing ->
                             cardBackView
@@ -762,8 +835,25 @@ cardBackView =
     div [ class "card" ] [ text Card.unicardBack ]
 
 
+{-| A card in the hand, which can be clicked.
+-}
 cardView : (Card -> Bool) -> Card -> Html Msg
 cardView isSelected card =
+    cardElement
+        [ class
+            (if isSelected card then
+                "selected"
+
+             else
+                "not-selected"
+            )
+        , onClick (CardSelected card)
+        ]
+        card
+
+
+cardElement : List (Attribute msg) -> Card -> Html msg
+cardElement attributes card =
     let
         suitClass =
             case card of
@@ -787,18 +877,12 @@ cardView isSelected card =
                 |> String.replace " " "-"
     in
     div
-        [ id cardId
-        , class "card"
-        , class suitClass
-        , class
-            (if isSelected card then
-                "selected"
-
-             else
-                "not-selected"
-            )
-        , onClick (CardSelected card)
-        ]
+        ([ id cardId
+         , class "card"
+         , class suitClass
+         ]
+            ++ attributes
+        )
         [ img [ src ("/cards/" ++ svgName ++ ".svg") ] [] ]
 
 

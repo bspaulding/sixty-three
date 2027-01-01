@@ -36,7 +36,7 @@ playing summary =
 
 inProgress : Summary
 inProgress =
-    { teamScores = ( 41, -30 ), winner = Nothing, trick = Nothing }
+    { teamScores = ( 41, -30 ), winner = Nothing, trick = Nothing, finishedRound = Nothing }
 
 
 modelFor : GameState -> Model

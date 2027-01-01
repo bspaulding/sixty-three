@@ -5,6 +5,7 @@
 module GameState where
 
 import Card
+import Confirmations
 import Data.Aeson
 import qualified Data.Map as Map
 import Data.Maybe (isJust)
@@ -27,6 +28,10 @@ data GameState = GameState
     discarded :: [Card],
     trump :: Maybe Suit,
     previousRounds :: [Round],
+    -- | Present from the last card of a round until the next hand is dealt, and
+    -- holds who has confirmed they are done looking at it. The round stays as it
+    -- ended meanwhile. It is already in `previousRounds`.
+    roundOver :: Maybe Confirmations,
     playersByConnId :: Map.Map String Player,
     g :: StdGen
   }
@@ -41,7 +46,9 @@ data Summary = Summary
     -- | Nobody until the game is over.
     summaryWinner :: Maybe Team,
     -- | The trick just finished, until the next one is led.
-    summaryTrick :: Maybe TrickSummary
+    summaryTrick :: Maybe TrickSummary,
+    -- | The round on show between its last card and the next deal.
+    summaryFinishedRound :: Maybe FinishedRound
   }
   deriving (Eq, Generic, Show)
 
@@ -51,12 +58,28 @@ data TrickSummary = TrickSummary
   }
   deriving (Eq, Generic, Show, ToJSON)
 
+data FinishedRound = FinishedRound
+  { -- | What the round was worth to players one and three, then two and four.
+    finishedRoundScores :: (Integer, Integer),
+    -- | Empty when the round ended the game, as no hand follows it.
+    finishedStillToConfirm :: [Player]
+  }
+  deriving (Eq, Generic, Show)
+
+instance ToJSON FinishedRound where
+  toJSON finished =
+    object
+      [ "roundScores" .= finishedRoundScores finished,
+        "stillToConfirm" .= finishedStillToConfirm finished
+      ]
+
 instance ToJSON Summary where
   toJSON summary =
     object
       [ "teamScores" .= summaryTeamScores summary,
         "winner" .= summaryWinner summary,
-        "trick" .= summaryTrick summary
+        "trick" .= summaryTrick summary,
+        "finishedRound" .= summaryFinishedRound summary
       ]
 
 summarize :: GameState -> Summary
@@ -64,8 +87,18 @@ summarize state =
   Summary
     { summaryTeamScores = getTotalScore state,
       summaryWinner = getWinner state,
-      summaryTrick = getFinishedTrick state
+      summaryTrick = getFinishedTrick state,
+      summaryFinishedRound = getFinishedRound state
     }
+
+getFinishedRound :: GameState -> Maybe FinishedRound
+getFinishedRound state =
+  describe <$> roundOver state <*> getLastRound state
+  where
+    describe confirmations scored =
+      FinishedRound
+        (calcRoundScore scored)
+        (if getGameOver state then [] else unconfirmed confirmations)
 
 -- A finished trick is still on show while no card has been played to the next.
 -- Its winner was given the lead, so is read from there: stored tricks do not
@@ -94,6 +127,7 @@ initialGameState =
       discarded = [],
       trump = Nothing,
       previousRounds = [],
+      roundOver = Nothing,
       playersByConnId = Map.empty,
       g = mkStdGen 0
     }

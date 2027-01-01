@@ -31,7 +31,7 @@ bidding currentBid passed =
     , bidPassed = passes passed
     , tricks = []
     , previousRounds = []
-    , summary = { teamScores = ( 0, 0 ), winner = Nothing, trick = Nothing }
+    , summary = { teamScores = ( 0, 0 ), winner = Nothing, trick = Nothing, finishedRound = Nothing }
     }
 
 
