@@ -31,7 +31,7 @@ holding handSizes =
     , bidPassed = Dict.fromList [ ( "PlayerTwo", True ), ( "PlayerThree", True ), ( "PlayerFour", True ) ]
     , tricks = []
     , previousRounds = []
-    , summary = { teamScores = ( 0, 0 ), winner = Nothing, trick = Nothing }
+    , summary = { teamScores = ( 0, 0 ), winner = Nothing, trick = Nothing, finishedRound = Nothing }
     }
 
 

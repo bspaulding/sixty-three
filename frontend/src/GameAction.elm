@@ -14,6 +14,8 @@ type GameAction
     | PickTrump Suit
     | Discard (List Card)
     | PassCards (List Card)
+      -- The player is done looking at the finished round.
+    | Confirm
 
 
 toString : GameAction -> String
@@ -39,6 +41,9 @@ toString action =
 
         PassCards cards ->
             "PassCard [" ++ String.join ", " (List.map Card.toString cards) ++ "]"
+
+        Confirm ->
+            "Confirm"
 
 
 encode : GameAction -> E.Value
@@ -77,6 +82,9 @@ decode =
                     "PassCards" ->
                         D.map PassCards (D.field "payload" (D.list Card.decode))
 
+                    "Confirm" ->
+                        D.succeed Confirm
+
                     _ ->
                         D.fail ("Could not decode GameAction of type '" ++ t ++ "'")
             )
@@ -105,3 +113,6 @@ actionValues action =
 
         PassCards cards ->
             ( "PassCards", E.list Card.encode cards )
+
+        Confirm ->
+            ( "Confirm", E.null )

@@ -99,6 +99,7 @@ expectedMessages =
     , ( "stateNewGame", State newGameState )
     , ( "stateMidRound", State midRoundState )
     , ( "stateTrickTaken", State trickTakenState )
+    , ( "stateRoundOver", State roundOverState )
     , ( "stateGameWon", State gameWonState )
     , ( "sessionToken", SessionToken "secret-1" )
     , ( "resumedInGame"
@@ -134,16 +135,36 @@ newGameState =
     , bidPassed = Dict.empty
     , tricks = []
     , previousRounds = []
-    , summary = { teamScores = ( 0, 0 ), winner = Nothing, trick = Nothing }
+    , summary = { teamScores = ( 0, 0 ), winner = Nothing, trick = Nothing, finishedRound = Nothing }
     }
 
 
 gameWonState : GameState
 gameWonState =
-    { newGameState
+    { trickTakenState
         | previousRounds =
             [ ( ( PlayerOne, 25 ), [ ( "PlayerOne", 205 ), ( "PlayerTwo", 210 ) ] ) ]
-        , summary = { teamScores = ( 205, 210 ), winner = Just TeamTwoFour, trick = Nothing }
+        , summary =
+            { teamScores = ( 205, 210 )
+            , winner = Just TeamTwoFour
+            , trick = Just { takenBy = PlayerTwo, trickPoints = 40 }
+            , finishedRound = Just { roundScores = ( 205, 210 ), stillToConfirm = [] }
+            }
+    }
+
+
+roundOverState : GameState
+roundOverState =
+    { trickTakenState
+        | previousRounds =
+            [ ( ( PlayerTwo, 30 ), [ ( "PlayerOne", 23 ), ( "PlayerTwo", 40 ) ] ) ]
+        , summary =
+            { teamScores = ( 23, 40 )
+            , winner = Nothing
+            , trick = Just { takenBy = PlayerTwo, trickPoints = 40 }
+            , finishedRound =
+                Just { roundScores = ( 23, 40 ), stillToConfirm = [ PlayerOne, PlayerThree, PlayerFour ] }
+            }
     }
 
 
@@ -168,7 +189,7 @@ midRoundState =
           , [ ( "PlayerOne", 20 ), ( "PlayerTwo", 5 ), ( "PlayerThree", 7 ), ( "PlayerFour", 0 ) ]
           )
         ]
-    , summary = { teamScores = ( 27, 5 ), winner = Nothing, trick = Nothing }
+    , summary = { teamScores = ( 27, 5 ), winner = Nothing, trick = Nothing, finishedRound = Nothing }
     }
 
 
@@ -190,6 +211,7 @@ trickTakenState =
             { teamScores = ( 0, 0 )
             , winner = Nothing
             , trick = Just { takenBy = PlayerTwo, trickPoints = 40 }
+            , finishedRound = Nothing
             }
     }
 
@@ -212,4 +234,5 @@ expectedRequests =
     , ( "pickTrumpSpades", GameActionRequest (PickTrump Spades) )
     , ( "discard", GameActionRequest (Discard (Joker :: List.map (FaceCard Hearts) Face.faces)) )
     , ( "passCards", GameActionRequest (PassCards [ FaceCard Clubs King, Joker ]) )
+    , ( "confirm", GameActionRequest Confirm )
     ]

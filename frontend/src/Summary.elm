@@ -1,4 +1,4 @@
-module Summary exposing (Summary, Trick, decode)
+module Summary exposing (FinishedRound, Summary, Trick, decode)
 
 {-| What the backend works out from the state, so that the scoring rules live
 only there.
@@ -18,6 +18,18 @@ type alias Summary =
 
     -- The trick just finished, until the next one is led.
     , trick : Maybe Trick
+
+    -- The round on show between its last card and the next deal.
+    , finishedRound : Maybe FinishedRound
+    }
+
+
+type alias FinishedRound =
+    { -- What the round was worth to players one and three, then two and four.
+      roundScores : ( Int, Int )
+
+    -- Empty when the round ended the game.
+    , stillToConfirm : List GamePlayer
     }
 
 
@@ -29,10 +41,23 @@ type alias Trick =
 
 decode : D.Decoder Summary
 decode =
-    D.map3 Summary
-        (D.field "teamScores" (D.map2 Tuple.pair (D.index 0 D.int) (D.index 1 D.int)))
+    D.map4 Summary
+        (D.field "teamScores" scoresDecoder)
         (D.field "winner" (D.nullable Team.decode))
         (D.field "trick" (D.nullable trickDecoder))
+        (D.field "finishedRound" (D.nullable finishedRoundDecoder))
+
+
+scoresDecoder : D.Decoder ( Int, Int )
+scoresDecoder =
+    D.map2 Tuple.pair (D.index 0 D.int) (D.index 1 D.int)
+
+
+finishedRoundDecoder : D.Decoder FinishedRound
+finishedRoundDecoder =
+    D.map2 FinishedRound
+        (D.field "roundScores" scoresDecoder)
+        (D.field "stillToConfirm" (D.list GamePlayer.decode))
 
 
 trickDecoder : D.Decoder Trick

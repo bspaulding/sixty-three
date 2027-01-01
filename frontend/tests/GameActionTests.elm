@@ -38,4 +38,5 @@ actions =
     , PickTrump Spades
     , Discard [ Joker, FaceCard Hearts Ace ]
     , PassCards [ Joker, FaceCard Clubs King ]
+    , Confirm
     ]
