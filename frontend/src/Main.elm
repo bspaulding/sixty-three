@@ -489,8 +489,9 @@ cardRanksView =
         trump =
             Hearts
 
+        -- The off five, the other five of trump's colour, is a trump too.
         cards =
-            [ Joker ]
+            [ Joker, FaceCard (Suit.oppositeTrump trump) Five ]
                 ++ List.map (FaceCard trump) Face.faces
 
         sortedCards =
@@ -499,7 +500,7 @@ cardRanksView =
     div [ class "card-ranks-view" ]
         [ table []
             [ thead [] [ th [] [ text "Card" ], th [] [ text "Points" ] ]
-            , tbody [] (List.map cardRanksViewItem sortedCards)
+            , tbody [] (List.map (cardRanksViewItem trump) sortedCards)
             ]
         ]
 
@@ -519,19 +520,24 @@ modal isVisible onCloseMsg contents =
         div [] []
 
 
-cardRanksViewItem : Card -> Html Msg
-cardRanksViewItem card =
+cardRanksViewItem : Suit -> Card -> Html Msg
+cardRanksViewItem trump card =
     let
         faceStr =
             case card of
-                FaceCard _ face ->
-                    Face.toString face
+                FaceCard suit face ->
+                    -- Only the off five is listed from outside the trump suit.
+                    if suit == trump then
+                        Face.toString face
+
+                    else
+                        "Off " ++ Face.toString face
 
                 Joker ->
                     "Joker"
     in
     tr []
-        [ td [] [ text faceStr ], td [] [ text <| String.fromInt (Card.scoreIfTrump card) ] ]
+        [ td [] [ text faceStr ], td [] [ text <| String.fromInt (Card.score trump card) ] ]
 
 
 setNameView : Model -> Html Msg
