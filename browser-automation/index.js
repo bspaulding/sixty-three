@@ -11,11 +11,26 @@ const {
   chooseCardToPlay,
 } = require("./strategy");
 const { stateOf, identityAfter, leaksIn } = require("./privacy");
+const {
+  tapCard,
+  nextFrame,
+  scrollsSideways,
+  isInReach,
+  unreachableCards,
+} = require("./hand");
 
 // Override when the app is served elsewhere, e.g. by the backend itself.
 const APP_URL = process.env.APP_URL ?? "http://localhost:3001";
 const HEADLESS = true;
 const PLAYER_NAMES = ["one", "two", "three", "four"];
+// Most play on phones, held upright; one plays on a desktop.
+const LARGE_PHONE = { width: 390, height: 844 };
+const SMALL_PHONE = { width: 360, height: 640 };
+const DESKTOP = { width: 1280, height: 720 };
+const SCREENS = { two: SMALL_PHONE, four: DESKTOP };
+const screenFor = (name) => SCREENS[name] ?? LARGE_PHONE;
+// The most a hand can hold: what was dealt and the whole kitty.
+const LARGEST_HAND = 17;
 const WINNING_SCORE = 200;
 // Every round scores points, so a healthy game ends well within this.
 const MAX_MOVES = 1500;
@@ -74,7 +89,7 @@ const PHASE_MARKERS = [
   ["pickTrump", "Please select a trump suit"],
   ["discard", "click on cards to select them"],
   ["waitDiscard", "you have discarded"],
-  ["play", "click a card to play it"],
+  ["play", "tap a card, then confirm to play it"],
   ["waitPlay", "to play a card"],
 ];
 
@@ -127,6 +142,10 @@ async function failure(players, expected, actual) {
 // states were looked at, so that we know the check was not vacuous.
 const privacy = { leaks: [], checked: { State: 0, Resumed: 0 } };
 
+// How often the layout checks ran on a phone, so that they were not vacuous.
+const onPhones = { largestHands: 0, confirmations: 0 };
+const isPhone = (page) => page.viewportSize().width < DESKTOP.width;
+
 // No message may have held another player's cards, and no card may be in two
 // hands at once.
 async function assertNoLeaks(players) {
@@ -148,8 +167,23 @@ async function assertNoLeaks(players) {
   }
 }
 
+async function assertNoSideScroll(players) {
+  const scrolling = await Promise.all(
+    players.map((p) => scrollsSideways(p.page))
+  );
+  const bad = scrolling.indexOf(true);
+  if (bad >= 0) {
+    throw await failure(
+      [players[bad]],
+      "no sideways scrolling",
+      "the page is wider than the screen"
+    );
+  }
+}
+
 async function assertNoErrors(players) {
   await assertNoLeaks(players);
+  await assertNoSideScroll(players);
   const views = await Promise.all(players.map((p) => snapshot(p.page)));
   const bad = views.findIndex((view) => view.errors.length > 0);
   if (bad >= 0) {
@@ -182,10 +216,11 @@ const checkPrivacy = (connId, message) => {
 // answer a move instead of guessing with sleeps, and see that a page that left
 // a room hears no more of it. Every message is
 // also checked for cards its receiver may not see.
-function recordMessages(page) {
+function recordMessages(page, sent) {
   const messages = [];
   page.on("websocket", (socket) => {
     let connId = null;
+    socket.on("framesent", ({ payload }) => sent.push(payload));
     socket.on("framereceived", ({ payload }) => {
       const message = parseFrame(payload);
       if (!message) return;
@@ -196,14 +231,6 @@ function recordMessages(page) {
   });
   return messages;
 }
-
-const nextFrame = (page) =>
-  page.evaluate(
-    () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve))
-      )
-  );
 
 // Performs a server-bound action, then waits until the server has answered it
 // and every player has been sent the new state.
@@ -251,9 +278,9 @@ async function sendAndSync(player, players, description, action) {
 
 // ---- Moves ----
 
-const clickCards = (page, cardIds) =>
+const tapCards = (page, cardIds) =>
   cardIds.reduce(
-    (previous, cardId) => previous.then(() => page.click(`#${cardId}`)),
+    (previous, cardId) => previous.then(() => tapCard(page, cardId)),
     Promise.resolve()
   );
 
@@ -283,12 +310,79 @@ const partnerOf = (player, players) =>
 
 async function discardMove(player, view, players) {
   const { page } = player;
+  if (view.hand.length === LARGEST_HAND) await assertWholeHandInReach(player);
   const partnerHand = (await snapshot(partnerOf(player, players).page)).hand;
   const { kind, cards } = chooseShedding(view.trump, view.hand, partnerHand);
   return move(`chose to ${kind} ${cards.join(", ")}`, async () => {
-    await clickCards(page, cards);
+    await tapCards(page, cards);
     await page.click(`#${kind}-cards`);
   });
+}
+
+async function assertWholeHandInReach(player) {
+  const { hand } = await snapshot(player.page);
+  const missed = await unreachableCards(player.page, hand);
+  if (missed.length > 0) {
+    throw await failure(
+      [player],
+      `all ${hand.length} cards to be in reach, a page at a time`,
+      `these were not: ${missed.join(", ")}`
+    );
+  }
+  if (isPhone(player.page)) onPhones.largestHands += 1;
+}
+
+const popped = (page) =>
+  page.locator(".card.popped").evaluateAll((cards) => cards.map((c) => c.id));
+
+// Tapping pops a card, another tap moves the pop, and tapping elsewhere puts it
+// back. None of it may tell the server anything.
+async function popToConfirm(player, cardId, hand) {
+  const { page, sent } = player;
+  const before = sent.length;
+  const expect = async (cards, after) => {
+    const actual = await popped(page);
+    const offers = await page.locator("#confirm-play").count();
+    if (actual.join() !== cards.join() || offers !== cards.length) {
+      throw await failure(
+        [player],
+        `"${cards.join()}" to be popped after ${after}`,
+        `"${actual.join()}" is, with ${offers} confirmation buttons`
+      );
+    }
+  };
+  const other = hand.find((id) => id !== cardId);
+  if (other) {
+    await tapCard(page, other);
+    await expect([other], `tapping ${other}`);
+  }
+  await tapCard(page, cardId);
+  await expect([cardId], `tapping ${cardId}`);
+  await page.click("#room-id");
+  await nextFrame(page);
+  await expect([], "tapping elsewhere");
+  await tapCard(page, cardId);
+  await expect([cardId], `tapping ${cardId} again`);
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const inReach = await Promise.all(
+    ["#confirm-play", `#${cardId}`].map((s) => isInReach(page, s))
+  );
+  if (!inReach.every(Boolean)) {
+    throw await failure(
+      [player],
+      "the popped card and its button on screen without scrolling",
+      `they are not: button ${inReach[0]}, card ${inReach[1]}`
+    );
+  }
+  if (sent.length !== before) {
+    throw await failure(
+      [player],
+      "tapping cards to send nothing",
+      `it sent ${sent.slice(before).join("; ")}`
+    );
+  }
+  if (isPhone(page)) onPhones.confirmations += 1;
 }
 
 async function playMove(player, view) {
@@ -300,7 +394,10 @@ async function playMove(player, view) {
     );
   }
   const cardId = chooseCardToPlay(view.trump, view.hand);
-  return move(`played ${cardId}`, () => player.page.click(`#${cardId}`));
+  return move(`played ${cardId}`, async () => {
+    await popToConfirm(player, cardId, view.hand);
+    await player.page.click("#confirm-play");
+  });
 }
 
 const MOVES = {
@@ -740,7 +837,8 @@ const trackSockets = () => {
 async function openTab(context) {
   const page = await context.newPage();
   page.setDefaultTimeout(TIMEOUT_MS);
-  return { page, messages: recordMessages(page) };
+  const sent = [];
+  return { page, sent, messages: recordMessages(page, sent) };
 }
 
 // ---- Rejoining ----
@@ -1009,7 +1107,7 @@ async function signIn(page, name, roomId) {
 // Each player has a browser context of their own: tabs of one context share
 // the stored token, so would all be the same player.
 async function joinPlayer(browser, name, roomId) {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ viewport: screenFor(name) });
   await context.addInitScript(trackSockets);
   const player = { name, context, ...(await openTab(context)) };
   try {
@@ -1068,6 +1166,15 @@ async function main() {
     if (State === 0 || Resumed === 0) {
       throw new TestFailure("no game states were checked for other cards");
     }
+    if (onPhones.largestHands === 0 || onPhones.confirmations === 0) {
+      throw new TestFailure(
+        `the phone layout was not checked: ${JSON.stringify(onPhones)}`
+      );
+    }
+    console.log(
+      `checked ${onPhones.largestHands} hands of ${LARGEST_HAND} and ` +
+        `${onPhones.confirmations} confirmations on phones`
+    );
     console.log(
       `checked ${State} State and ${Resumed} Resumed messages for other cards`
     );

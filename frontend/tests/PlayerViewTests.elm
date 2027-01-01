@@ -70,5 +70,5 @@ all =
         , test "plays once every hand is down to six" <|
             \_ ->
                 render everyoneShed
-                    |> Query.has [ Selector.text "click a card to play it" ]
+                    |> Query.has [ Selector.text "tap a card, then confirm to play it" ]
         ]

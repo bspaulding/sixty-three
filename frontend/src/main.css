@@ -33,23 +33,146 @@ h1 {
   margin: 8px;
 }
 
+.screen {
+  min-height: 100vh;
+}
+
+/* The hand is docked to the bottom of the screen, so that its cards and the
+   button which confirms them are in reach without scrolling. */
 .player-hand-view {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  justify-content: space-around;
-  padding: 0px 8vw;
+  --card-width: clamp(64px, 24vw, 110px);
+  --card-height: calc(var(--card-width) * 1.45);
+  --lift: 20px;
+
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 4px 0 8px;
+  background-color: #0c8a00;
+  background-image: url("/felt.png");
 }
 
-.card {
+/* A phone on its side has no room to spare for a dock. */
+@media (max-height: 480px) {
+  .player-hand-view {
+    position: static;
+  }
 }
 
-.card > img {
-  width: 14vw;
+.hand-bar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-height: 44px;
 }
 
-.card.selected {
+.hand-bar button {
+  min-height: 44px;
+  padding: 0 20px;
+  font-size: 16px;
+}
+
+.hand-row {
+  display: flex;
+  align-items: flex-end;
+  padding-top: var(--lift);
+}
+
+.hand-page {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+}
+
+.hand-page.offstage {
+  display: none;
+}
+
+/* Each card takes a share of the row, and its picture runs on underneath the
+   next one, so only its index shows until it is picked. */
+.hand-page > .card,
+.hand-peek {
   position: relative;
-  top: -20px;
+  height: var(--card-height);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.hand-page > .card {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: var(--card-width);
+}
+
+/* The last card and a popped one are shown whole. */
+.hand-page > .card:last-child,
+.hand-page > .card.popped {
+  flex: 0 0 var(--card-width);
+}
+
+.hand-page > .card.selected,
+.hand-page > .card.popped {
+  transform: translateY(calc(-1 * var(--lift)));
+}
+
+.hand-page > .card > img,
+.hand-peek > img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--card-width);
+  height: var(--card-height);
+  pointer-events: none;
+}
+
+/* A sliver of the neighbouring page. */
+.hand-peek {
+  flex: 0 0 32px;
+  overflow: hidden;
+}
+
+.hand-peek > img {
+  opacity: 0.6;
+}
+
+.hand-peek.previous > img {
+  left: auto;
+  right: 0;
+}
+
+.hand-peek.previous::after,
+.hand-peek.next::after {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  right: 2px;
+  transform: translateY(-50%);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fafafa;
+  font-size: 24px;
+  line-height: 32px;
+}
+
+.hand-peek.previous::after {
+  content: "\2039";
+}
+
+.hand-peek.next::after {
+  content: "\203a";
+}
+
+/* Bounded by the height as well as the width, so that on a wide screen the
+   table stays in view above the docked hand. */
+.card > img {
+  width: min(14vw, 11vh);
 }
 
 .card.diamonds,
@@ -75,8 +198,8 @@ h1 {
   margin: 20px auto;
   position: relative;
 
-  width: 50vw;
-  height: 50vw;
+  width: min(50vw, 40vh);
+  height: min(50vw, 40vh);
 }
 
 .cards-in-play.PlayerOne {
@@ -129,8 +252,8 @@ h1 {
   right: 0px;
   bottom: 0px;
   left: 0px;
-  /* Above the cards on the table, which are positioned too. */
-  z-index: 1;
+  /* Above the cards on the table and in the hand, which are positioned too. */
+  z-index: 2;
 
   display: flex;
   justify-content: center;
