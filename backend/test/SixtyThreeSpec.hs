@@ -537,7 +537,7 @@ spec = do
     -- Teams one/three were far enough ahead before this round to have won it.
     let lead = ((PlayerOne, 25), Map.fromList [(PlayerOne, 400)])
     let lastRound = playAllTricks (playAllDiscards trumpPicked)
-    let won = lastRound {previousRounds = previousRounds lastRound <> [lead]}
+    let won = lastRound {previousRounds = previousRounds lastRound <> [lead], playersByConnId = seated}
     let confirmBy = foldl (\state player -> reducer state (player, Confirm))
     let stillToConfirm = fmap finishedStillToConfirm . summaryFinishedRound . summarize
     let handsOf state = map (length . (`getHand` state)) players
@@ -568,7 +568,7 @@ spec = do
 
     it "keeps the seats and passes the deal on" $ do
       let next = confirmBy won players
-      playersByConnId next `shouldBe` playersByConnId won
+      playersByConnId next `shouldBe` seated
       dealer next `shouldBe` enumNext (dealer won)
       getCurrentPlayer next `shouldBe` enumNext (dealer next)
 
@@ -1142,7 +1142,7 @@ checkGame (Right (GameLog rounds end restarted)) =
         (handSizes restarted, length (getKitty restarted), getTricks restarted)
           === ([12, 12, 12, 12], 5, []),
       counterexample "playing again did not keep the seats" $
-        playersByConnId restarted === playersByConnId end,
+        playersByConnId restarted === seated,
       counterexample "the deal did not pass to the left for the new game" $
         (dealer restarted, getCurrentPlayer restarted)
           === (enumNext (dealer end), enumNext (enumNext (dealer end)))
@@ -1159,10 +1159,14 @@ sizesWithKitty :: GameState -> [Int]
 sizesWithKitty state =
   [if Just player == fmap fst (getBid state) then 17 else 12 | player <- players]
 
+-- Someone in every seat, so that losing the seats would show.
+seated :: Map String Player
+seated = Map.fromList (zip ["north", "east", "south", "west"] players)
+
 randomGame :: StdGen -> Gen (Either String GameLog)
 randomGame gen =
   either (pure . Left) (playRounds maxRounds []) $
-    reducerSafe initialGameState {g = gen} (dealer initialGameState, Deal)
+    reducerSafe initialGameState {g = gen, playersByConnId = seated} (dealer initialGameState, Deal)
 
 playRounds :: Int -> [RoundLog] -> GameState -> Gen (Either String GameLog)
 playRounds roundsLeft played state

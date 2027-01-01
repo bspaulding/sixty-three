@@ -407,7 +407,7 @@ async function assertRoundBoundary(players, phase, pending) {
     const views = await snapshots(players);
     if (!views.some(isRoundOnShow)) return;
     await assertRoundOnShow(players);
-    // A won game asks for no confirmation.
+    // After the winning trick it is `playAgain` that checks who is awaited.
     if (views.every((view) => view.winner === "")) {
       await assertAwaiting(players, PLAYER_NAMES);
     }
