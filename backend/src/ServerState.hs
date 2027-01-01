@@ -22,6 +22,14 @@ type SocketId = String
 
 type TabId = String
 
+-- | What the server needs to know of the game it hosts.
+data Game state action view = Game
+  { gameReducer :: state -> ConnId -> action -> Either String state,
+    gameInitializer :: StdGen -> [ConnId] -> Either String state,
+    -- | What one connection may be told of the state.
+    gameView :: ConnId -> state -> view
+  }
+
 -- | A socket. The connection type is a parameter so that tests can use () in
 -- place of a real websocket.
 type Client conn = (SocketId, conn)
@@ -144,24 +152,24 @@ disconnect sid s = maybe s leave (attachedConnId sid s)
             s {clientsById = Map.delete connId (clientsById s)}
       | otherwise = forget connId s
 
-snapshot :: ConnId -> ServerState a -> SocketResponse.Snapshot a
-snapshot connId s =
+snapshot :: (ConnId -> a -> view) -> ConnId -> ServerState a -> SocketResponse.Snapshot view
+snapshot view connId s =
   SocketResponse.Snapshot
     { SocketResponse.snapshotConnId = connId,
       SocketResponse.snapshotRoomId = room,
       SocketResponse.snapshotPlayerNames =
         maybe ownName (`getRoomPlayerNames` s) room,
-      SocketResponse.snapshotState = room >>= (`getStateInRoom` s)
+      SocketResponse.snapshotState = view connId <$> (room >>= (`getStateInRoom` s))
     }
   where
     room = getRoomId connId s
     ownName = Map.filterWithKey (\key _ -> key == connId) (names s)
 
-type Outputs conn a = [(Client conn, SocketResponse.SocketResponse a)]
+type Outputs conn view = [(Client conn, SocketResponse.SocketResponse view)]
 
 -- | Moves a socket onto the connection that the token was issued to.
-resumeSession :: Client conn -> ResumeRequest -> ServerStateWS conn a -> (ServerStateWS conn a, Outputs conn a)
-resumeSession client (ResumeRequest token_ tab isReconnect) s =
+resumeSession :: (ConnId -> a -> view) -> Client conn -> ResumeRequest -> ServerStateWS conn a -> (ServerStateWS conn a, Outputs conn view)
+resumeSession view client (ResumeRequest token_ tab isReconnect) s =
   case Map.lookup token_ (sessions (serverState s)) of
     Nothing -> (s, [(client, SocketResponse.ResumeRejected)])
     Just session
@@ -188,24 +196,23 @@ resumeSession client (ResumeRequest token_ tab isReconnect) s =
             mapServerState
               claim
               cleared {clientsById = Map.insert connId client (clientsById cleared)}
-       in (attached, displaced ++ [(client, SocketResponse.Resumed (snapshot connId (serverState attached)))])
+       in (attached, displaced ++ [(client, SocketResponse.Resumed (snapshot view connId (serverState attached)))])
 
 -- | Applies one request from a socket, returning what to send to which sockets.
 handleRequest ::
-  (a -> ConnId -> action -> Either String a) ->
-  (StdGen -> [ConnId] -> Either String a) ->
+  Game a action view ->
   StdGen ->
   SocketId ->
   SocketRequest action ->
   ServerStateWS conn a ->
-  (ServerStateWS conn a, Outputs conn a)
-handleRequest roomReducer roomStateInitializer gen sid request s =
+  (ServerStateWS conn a, Outputs conn view)
+handleRequest game gen sid request s =
   case attachedConnId sid s >>= \connId -> (,) connId <$> Map.lookup connId (clientsById s) of
     -- Taken over: the socket no longer speaks for anyone.
     Nothing -> (s, [])
     Just (connId, client) -> case request of
-      Resume resumeRequest -> resumeSession client resumeRequest s
-      _ -> case serverStateReducer roomReducer roomStateInitializer gen (serverState s) connId request of
+      Resume resumeRequest -> resumeSession (gameView game) client resumeRequest s
+      _ -> case serverStateReducer game gen (serverState s) connId request of
         Left err -> (s, [(client, SocketResponse.ErrorResponse err)])
         Right (updated, responses) -> (s {serverState = updated}, Maybe.mapMaybe deliver responses)
   where
@@ -254,8 +261,8 @@ updatePlayerName connId name s = s {names = Map.insert connId name (names s)}
 playerName :: ConnId -> ServerState a -> String
 playerName connId s = Map.findWithDefault "Unknown" connId (names s)
 
-serverStateReducer :: (a -> ConnId -> action -> Either String a) -> (StdGen -> [ConnId] -> Either String a) -> StdGen -> ServerState a -> ConnId -> SocketRequest action -> Either String (ServerState a, [(ConnId, SocketResponse.SocketResponse a)])
-serverStateReducer roomReducer roomStateInitializer g s connId r =
+serverStateReducer :: Game a action view -> StdGen -> ServerState a -> ConnId -> SocketRequest action -> Either String (ServerState a, [(ConnId, SocketResponse.SocketResponse view)])
+serverStateReducer game g s connId r =
   case r of
     CreateRoom ->
       let roomId = fst $ makeUnusedRoomId (`isRoomIdTaken` s) g
@@ -283,11 +290,11 @@ serverStateReducer roomReducer roomStateInitializer g s connId r =
     InitRoom roomId_ ->
       let roomId = map toLower roomId_
           present = filter (`Set.notMember` away s) (getRoomConnIds roomId s)
-      in case roomStateInitializer g present of
+      in case gameInitializer game g present of
           Left e -> Left e
           Right roomState ->
             let nextServerState = setStateInRoom roomId roomState s
-             in Right (nextServerState, broadcast (SocketResponse.State roomState) roomId nextServerState)
+             in Right (nextServerState, broadcastState (gameView game) roomState roomId nextServerState)
     GameAction a ->
       case getRoomId connId s of
         Nothing -> Left "You are not in a room!"
@@ -295,15 +302,20 @@ serverStateReducer roomReducer roomStateInitializer g s connId r =
           case getStateInRoom roomId s of
             Nothing -> Left "Room not initialized!"
             Just roomState ->
-              case roomReducer roomState connId a of
+              case gameReducer game roomState connId a of
                 Right nextState ->
                   let nextServerState = setStateInRoom roomId nextState s
-                      msgs = broadcast (SocketResponse.State nextState) roomId nextServerState
+                      msgs = broadcastState (gameView game) nextState roomId nextServerState
                    in Right (nextServerState, msgs)
                 Left err -> Left err
     -- Resuming changes which socket a connection has, so see `resumeSession`.
     Resume _ -> Left "Cannot resume here."
 
-broadcast :: SocketResponse.SocketResponse a -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse a)]
+broadcast :: SocketResponse.SocketResponse view -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
 broadcast msg roomId nextState =
   map (\c -> (c, msg)) (getRoomConnIds roomId nextState)
+
+-- | Sends everyone in the room their own view of the state.
+broadcastState :: (ConnId -> a -> view) -> a -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
+broadcastState view state roomId s =
+  map (\c -> (c, SocketResponse.State (view c state))) (getRoomConnIds roomId s)

@@ -13,6 +13,7 @@ import GHC.Generics
 import GameAction
 import GameState
 import Player
+import PlayerView
 import SocketRequest
 import SocketResponse
 import System.Random (mkStdGen)
@@ -51,7 +52,7 @@ spec = beforeAll loadContract $ do
         fmap fromJSON (Map.lookup sampleName (clientRequests contract))
           `shouldBe` Just (Success request)
 
-expectedMessages :: Map.Map String (SocketResponse GameState)
+expectedMessages :: Map.Map String (SocketResponse PlayerView)
 expectedMessages =
   Map.fromList
     [ ("identifyConnection", IdentifyConnection "conn-1"),
@@ -59,11 +60,11 @@ expectedMessages =
       ("joinedRoom", JoinedRoom "abcd" (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")])),
       ("playerJoinedRoom", PlayerJoinedRoom "conn-2" "Grace"),
       ("playerNameChanged", PlayerNameChanged "conn-1" "Ada"),
-      ("stateNewGame", State initialGameState),
-      ("stateMidRound", State midRoundState),
-      ("stateTrickTaken", State trickTakenState),
+      ("stateNewGame", State (viewFor "conn-1" initialGameState)),
+      ("stateMidRound", State (viewFor "conn-2" midRoundState)),
+      ("stateTrickTaken", State (viewFor "conn-1" trickTakenState)),
       ("sessionToken", SessionToken (Token "secret-1")),
-      ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just trickTakenState))),
+      ("resumedInGame", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada"), ("conn-2", "Grace")]) (Just (viewFor "conn-1" trickTakenState)))),
       ("resumedBeforeRoom", Resumed (Snapshot "conn-1" Nothing (Map.fromList [("conn-1", "Ada")]) Nothing)),
       ("resumeRejected", ResumeRejected),
       ("sessionTakenOver", SessionTakenOver)

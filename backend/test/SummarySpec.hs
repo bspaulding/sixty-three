@@ -7,6 +7,7 @@ import Data.Aeson
 import qualified Data.Map as Map
 import GameState
 import Player
+import PlayerView
 import Test.Hspec
 
 -- | A round in which teams one/three and two/four took the given points.
@@ -65,8 +66,8 @@ spec = do
         `shouldBe` Nothing
 
   describe "state JSON" $
-    it "carries the summary alongside the state" $ do
-      let summary = decode (encode trickTaken) >>= Map.lookup ("summary" :: String)
+    it "carries the summary alongside a view of the state" $ do
+      let summary = decode (encode (viewFor "watcher" trickTaken)) >>= Map.lookup ("summary" :: String)
       summary
         `shouldBe` Just
           ( object

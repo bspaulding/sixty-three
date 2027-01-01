@@ -21,6 +21,7 @@ playing : Summary -> GameState
 playing summary =
     { playerInControl = PlayerTwo
     , hands = Dict.fromList [ ( "PlayerOne", List.repeat 5 (FaceCard Clubs Two) ) ]
+    , handSizes = Dict.fromList [ ( "PlayerOne", 5 ) ]
     , cardsInPlay = Dict.empty
     , trump = Just Spades
     , currentBid = Just ( PlayerOne, 30 )

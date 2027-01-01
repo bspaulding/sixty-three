@@ -16,16 +16,14 @@
         "currentBid": null,
         "bidPassed": [],
         "hands": [],
-        "kitty": [],
+        "handSizes": [],
         "tricks": [],
         "playerInControl": "PlayerOne",
         "firstCardPlayed": null,
         "cardsInPlay": [],
-        "discarded": [],
         "trump": null,
         "previousRounds": [],
         "playersByConnId": {},
-        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
         "summary": {"teamScores": [0, 0], "gameOver": false, "trick": null}
       }
     },
@@ -37,14 +35,6 @@
         "bidPassed": [["PlayerOne", true], ["PlayerThree", true], ["PlayerFour", true]],
         "hands": [
           [
-            "PlayerOne",
-            [
-              {"tag": "FaceCard", "contents": ["Hearts", "Two"]},
-              {"tag": "FaceCard", "contents": ["Hearts", "Three"]},
-              {"tag": "FaceCard", "contents": ["Hearts", "Four"]}
-            ]
-          ],
-          [
             "PlayerTwo",
             [
               {"tag": "FaceCard", "contents": ["Diamonds", "Five"]},
@@ -52,25 +42,9 @@
               {"tag": "FaceCard", "contents": ["Diamonds", "Seven"]},
               {"tag": "FaceCard", "contents": ["Diamonds", "Eight"]}
             ]
-          ],
-          [
-            "PlayerThree",
-            [
-              {"tag": "FaceCard", "contents": ["Clubs", "Nine"]},
-              {"tag": "FaceCard", "contents": ["Clubs", "Ten"]},
-              {"tag": "FaceCard", "contents": ["Clubs", "Jack"]}
-            ]
-          ],
-          [
-            "PlayerFour",
-            [
-              {"tag": "FaceCard", "contents": ["Spades", "Queen"]},
-              {"tag": "FaceCard", "contents": ["Spades", "King"]},
-              {"tag": "FaceCard", "contents": ["Spades", "Ace"]}
-            ]
           ]
         ],
-        "kitty": [{"tag": "FaceCard", "contents": ["Clubs", "Two"]}],
+        "handSizes": [["PlayerOne", 3], ["PlayerTwo", 4], ["PlayerThree", 3], ["PlayerFour", 3]],
         "tricks": [
           [
             ["PlayerOne", {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}],
@@ -80,7 +54,6 @@
         "playerInControl": "PlayerTwo",
         "firstCardPlayed": {"tag": "Joker"},
         "cardsInPlay": [["PlayerTwo", {"tag": "Joker"}]],
-        "discarded": [{"tag": "FaceCard", "contents": ["Spades", "Two"]}],
         "trump": "Spades",
         "previousRounds": [
           [
@@ -94,7 +67,6 @@
           "conn-3": "PlayerThree",
           "conn-4": "PlayerFour"
         },
-        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
         "summary": {"teamScores": [27, 5], "gameOver": false, "trick": null}
       }
     },
@@ -105,7 +77,7 @@
         "currentBid": ["PlayerTwo", 30],
         "bidPassed": [],
         "hands": [],
-        "kitty": [],
+        "handSizes": [],
         "tricks": [
           [
             ["PlayerOne", {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}],
@@ -117,11 +89,9 @@
         "playerInControl": "PlayerTwo",
         "firstCardPlayed": null,
         "cardsInPlay": [],
-        "discarded": [],
         "trump": "Spades",
         "previousRounds": [],
         "playersByConnId": {},
-        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
         "summary": {
           "teamScores": [0, 0],
           "gameOver": false,
@@ -141,7 +111,7 @@
           "currentBid": ["PlayerTwo", 30],
           "bidPassed": [],
           "hands": [],
-          "kitty": [],
+          "handSizes": [],
           "tricks": [
             [
               ["PlayerOne", {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}],
@@ -153,11 +123,9 @@
           "playerInControl": "PlayerTwo",
           "firstCardPlayed": null,
           "cardsInPlay": [],
-          "discarded": [],
           "trump": "Spades",
           "previousRounds": [],
           "playersByConnId": {},
-          "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
           "summary": {
             "teamScores": [0, 0],
             "gameOver": false,
