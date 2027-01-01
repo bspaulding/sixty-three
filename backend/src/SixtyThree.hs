@@ -181,6 +181,11 @@ reducerSafeConns state connId action =
 isRoundUnderWay :: GameState -> Bool
 isRoundUnderWay = not . all null . Map.elems . hands
 
+-- Shedding cards, by discarding or passing, is over once the round's first card
+-- is played.
+isFirstCardPlayed :: GameState -> Bool
+isFirstCardPlayed state = not (null (cardsInPlay state) && null (tricks state))
+
 dealRound :: GameState -> GameState
 dealRound state =
   let ((hand1, hand2, hand3, hand4, kitty'), g') = deal deck (g state)
@@ -211,14 +216,13 @@ reducerSafe state (player, action)
               passingTheJoker = Set.member Joker passed
               -- Passing only sheds excess trump: the sender keeps six.
               excessTrump = length (filter (isTrump t) playerHand) - 6
-              firstCardWasPlayed = not (null (cardsInPlay state) && null (tricks state))
               -- The cards are appended to the partner's hand, so anything not
               -- held, or listed twice, would add a second copy to the game.
               result
                 | not (all (`elem` playerHand) cards) = Left "You can only pass cards in your hand."
                 | Set.size passed /= length cards = Left "You cannot pass the same card more than once."
                 | not playerHasAce && passingTheJoker = Left "You cannot pass the joker if you do not have the ace."
-                | firstCardWasPlayed = Left "You cannot pass cards after the first card has been played."
+                | isFirstCardPlayed state = Left "You cannot pass cards after the first card has been played."
                 | excessTrump <= 0 = Left "You can only pass cards if you hold more than six trump."
                 | not (all (isTrump t) cards) = Left "You can only pass trump."
                 | length cards > excessTrump = Left "You must keep at least six trump."
@@ -228,6 +232,7 @@ reducerSafe state (player, action)
     Discard cards ->
       case trump state of
         Nothing -> Left "cannot discard if trump not selected!"
+        Just _ | isFirstCardPlayed state -> Left "You cannot discard cards after the first card has been played."
         Just t ->
           let playerHand = getHand player state
               -- Unheld and repeated cards are ignored rather than rejected, so
