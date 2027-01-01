@@ -247,11 +247,17 @@ spec = describe "app" $ do
         withClient port $ \b ->
           withClient port $ \c ->
             withClient port $ \d -> do
-              -- A room holds one game, so each deal needs a new room.
-              let dealInNewRoom = do
+              -- A room holds one game, so each deal needs a new room, which
+              -- they can only enter once out of the last.
+              let leaveRoom room conn = do
+                    send conn (LeaveRoom room)
+                    void (receiveType "LeftRoom" conn)
+                  dealInNewRoom = do
                     room <- createRoom creator
                     mapM_ (joinRoom room) [b, c, d]
-                    dealHands room creator
+                    hands <- dealHands room creator
+                    mapM_ (leaveRoom room) [creator, b, c, d]
+                    pure hands
               deals <- replicateM 2 dealInNewRoom
               case deals of
                 [firstDeal, secondDeal] -> secondDeal `shouldNotBe` firstDeal

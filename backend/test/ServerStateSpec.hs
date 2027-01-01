@@ -155,6 +155,41 @@ spec = do
         let result = reducer newServerState connId request
         result `shouldBe` Left "No room with id 'lcbg' exists."
 
+    describe "someone already in a room" $ do
+      let inRoom = moveClientToRoom "wxyz" connId (moveClientToRoom "lcbg" "creator" newServerState)
+      let refused = Left "You are already in room 'wxyz'. Leave it first."
+
+      it "cannot create another" $
+        reducer inRoom connId SocketRequest.CreateRoom `shouldBe` refused
+
+      it "cannot join another" $
+        reducer inRoom connId (SocketRequest.JoinRoom "lcbg") `shouldBe` refused
+
+      it "is told they are in a room before being told another does not exist" $
+        reducer inRoom connId (SocketRequest.JoinRoom "nope") `shouldBe` refused
+
+      -- A double-clicked Join sends the same request twice.
+      let both = moveClientToRoom "lcbg" connId (moveClientToRoom "lcbg" "creator" newServerState)
+      let joinAgain initialState = reducer initialState connId (SocketRequest.JoinRoom "LCBG")
+      let joined = SocketResponse.JoinedRoom "lcbg" (Map.fromList [(connId, "Unknown"), ("creator", "Unknown")])
+
+      it "is answered again on joining the room they are in, changing nothing" $
+        joinAgain both `shouldBe` Right (both, [(connId, joined)])
+
+      it "is sent the game again on joining the room they are in" $ do
+        let playing = TestState "updated" [connId, "creator"]
+        let initialState = setStateInRoom "lcbg" playing both
+        joinAgain initialState
+          `shouldBe` Right
+            ( initialState,
+              [(connId, joined), (connId, SocketResponse.State (TestView connId playing))]
+            )
+
+      it "cannot join their own room once its game has ended" $ do
+        let departed = Map.fromList [("lcbg", [SocketResponse.Departure "gone" "Gone"])]
+        joinAgain both {departures = departed}
+          `shouldBe` Left "The game in room 'lcbg' has ended because a player left."
+
     describe "SetPlayerName" $ do
       let request = SetPlayerName "Bradley"
 

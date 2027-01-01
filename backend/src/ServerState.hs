@@ -277,6 +277,22 @@ canInitRoom roomId connId s
   | Maybe.isJust (getStateInRoom roomId s) = Left "This room already has a game."
   | otherwise = Right ()
 
+-- | Leaving is the only way out of a room, so nobody is ever listed in two.
+outsideRoom :: ConnId -> ServerState a -> Either String ()
+outsideRoom connId s = maybe (Right ()) (Left . inRoomMessage) (getRoomId connId s)
+  where
+    inRoomMessage roomId = "You are already in room '" ++ roomId ++ "'. Leave it first."
+
+gameEndedMessage :: RoomId -> String
+gameEndedMessage roomId = "The game in room '" ++ roomId ++ "' has ended because a player left."
+
+-- | What someone entering a room is told of it. A game already under way is
+-- included, so that they are not offered to start one.
+welcome :: (ConnId -> a -> view) -> ConnId -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
+welcome view connId roomId s =
+  (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId s))
+    : [(connId, SocketResponse.State (view connId roomState)) | Just roomState <- [getStateInRoom roomId s]]
+
 serverStateReducer :: Game a action view -> StdGen -> ServerState a -> ConnId -> SocketRequest action -> Either String (ServerState a, [(ConnId, SocketResponse.SocketResponse view)])
 serverStateReducer game g s connId r =
   case r of
@@ -284,24 +300,24 @@ serverStateReducer game g s connId r =
       let roomId = fst $ makeUnusedRoomId (`isRoomIdTaken` s) g
           nextState = moveClientToRoom roomId connId s
           msgs = [(connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId nextState))]
-       in Right (nextState, msgs)
+       in outsideRoom connId s >> Right (nextState, msgs)
     JoinRoom roomId_ ->
       let roomId = map toLower roomId_
-       in if isFrozen roomId s
-            then Left $ "The game in room '" ++ roomId ++ "' has ended because a player left."
-            else if Map.member roomId (rooms s)
-            then
-              let nextState = moveClientToRoom roomId connId s
-                  msg = SocketResponse.PlayerJoinedRoom connId (playerName connId nextState)
-                  joined = (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId nextState))
-                  -- A game already under way, so the joiner is not offered to start one.
-                  current =
-                    [ (connId, SocketResponse.State (gameView game connId roomState))
-                      | Just roomState <- [getStateInRoom roomId nextState]
-                    ]
-                  msgs = broadcast msg roomId nextState ++ joined : current
-               in Right (nextState, msgs)
-            else Left $ "No room with id '" ++ roomId ++ "' exists."
+          joinNew
+            | isFrozen roomId s = Left (gameEndedMessage roomId)
+            | Map.member roomId (rooms s) =
+                let nextState = moveClientToRoom roomId connId s
+                    msg = SocketResponse.PlayerJoinedRoom connId (playerName connId nextState)
+                 in Right (nextState, broadcast msg roomId nextState ++ welcome (gameView game) connId roomId nextState)
+            | otherwise = Left $ "No room with id '" ++ roomId ++ "' exists."
+          -- Asking again for the room one is in, as a double click on Join
+          -- does, is answered again and changes nothing.
+          joinAgain
+            | isFrozen roomId s = Left (gameEndedMessage roomId)
+            | otherwise = Right (s, welcome (gameView game) connId roomId s)
+       in if getRoomId connId s == Just roomId
+            then joinAgain
+            else outsideRoom connId s >> joinNew
     SetPlayerName name ->
       let nextState = updatePlayerName connId name s
           msg = SocketResponse.PlayerNameChanged connId name
