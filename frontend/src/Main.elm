@@ -106,6 +106,11 @@ midGameInitState =
             , tricks =
                 [ Dict.fromList [ ( "PlayerFour", FaceCard Diamonds Ace ), ( "PlayerThree", FaceCard Diamonds Queen ), ( "PlayerTwo", Joker ), ( "PlayerOne", FaceCard Diamonds Eight ) ]
                 ]
+            , summary =
+                { teamScores = ( 0, 0 )
+                , gameOver = False
+                , trick = Just { takenBy = PlayerFour, trickPoints = 16 }
+                }
             }
     , debugMode = True
     }
@@ -404,11 +409,21 @@ createOrJoinRoomView model =
         ]
 
 
+finishedTrickView : Model -> GameState.GameState -> Html msg
+finishedTrickView model state =
+    case state.summary.trick of
+        Just { takenBy, trickPoints } ->
+            text (playerName model takenBy ++ " takes the trick for " ++ String.fromInt trickPoints ++ " points.")
+
+        Nothing ->
+            text ""
+
+
 scoreView : GameState.GameState -> Html Msg
 scoreView state =
     let
         ( teamOddScore, teamEvenScore ) =
-            GameState.getTotalScore state
+            state.summary.teamScores
     in
     div [ class "scores" ]
         [ table []
@@ -431,7 +446,7 @@ scoreView state =
 
 gameView : Model -> GamePlayer -> GameState.GameState -> Html Msg
 gameView model player state =
-    if GameState.getGameOver state then
+    if state.summary.gameOver then
     div [] [scoreView state,
     text "Game is Over!"
     ]
@@ -473,15 +488,7 @@ gameView model player state =
 
                                       else
                                         div [] [ text ("waiting for " ++ playerName model state.playerInControl ++ " to play a card.") ]
-                                    , div [ class "winning-player" ]
-                                        [ if Dict.size cardsInPlay == 4 then
-                                            case GameState.scoreTrick suit cardsInPlay of
-                                                ( winningPlayer, score ) ->
-                                                    text (playerName model winningPlayer ++ " takes the trick for " ++ String.fromInt score ++ " points.")
-
-                                          else
-                                            text ""
-                                        ]
+                                    , div [ class "winning-player" ] [ finishedTrickView model state ]
                                     , cardsInPlayView player cardsInPlay
                                     , if Maybe.withDefault False <| Dict.get (Modal.id CardRanksModal) model.modals then
                                         modal True (ToggleModal CardRanksModal) [ cardRanksView ]

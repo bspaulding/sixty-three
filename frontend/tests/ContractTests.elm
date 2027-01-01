@@ -97,6 +97,7 @@ expectedMessages =
     , ( "playerNameChanged", PlayerNameChanged "conn-1" "Ada" )
     , ( "stateNewGame", State newGameState )
     , ( "stateMidRound", State midRoundState )
+    , ( "stateTrickTaken", State trickTakenState )
     ]
 
 
@@ -111,6 +112,7 @@ newGameState =
     , bidPassed = Dict.empty
     , tricks = []
     , previousRounds = []
+    , summary = { teamScores = ( 0, 0 ), gameOver = False, trick = Nothing }
     }
 
 
@@ -137,6 +139,29 @@ midRoundState =
           , [ ( "PlayerOne", 20 ), ( "PlayerTwo", 5 ), ( "PlayerThree", 7 ), ( "PlayerFour", 0 ) ]
           )
         ]
+    , summary = { teamScores = ( 27, 5 ), gameOver = False, trick = Nothing }
+    }
+
+
+trickTakenState : GameState
+trickTakenState =
+    { newGameState
+        | playerInControl = PlayerTwo
+        , trump = Just Spades
+        , currentBid = Just ( PlayerTwo, 30 )
+        , tricks =
+            [ Dict.fromList
+                [ ( "PlayerOne", FaceCard Hearts Ace )
+                , ( "PlayerTwo", FaceCard Spades King )
+                , ( "PlayerThree", FaceCard Hearts Two )
+                , ( "PlayerFour", Joker )
+                ]
+            ]
+        , summary =
+            { teamScores = ( 0, 0 )
+            , gameOver = False
+            , trick = Just { takenBy = PlayerTwo, trickPoints = 40 }
+            }
     }
 
 

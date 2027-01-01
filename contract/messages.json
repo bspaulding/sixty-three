@@ -25,7 +25,8 @@
         "trump": null,
         "previousRounds": [],
         "playersByConnId": {},
-        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}}
+        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
+        "summary": {"teamScores": [0, 0], "gameOver": false, "trick": null}
       }
     },
     "stateMidRound": {
@@ -93,7 +94,39 @@
           "conn-3": "PlayerThree",
           "conn-4": "PlayerFour"
         },
-        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}}
+        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
+        "summary": {"teamScores": [27, 5], "gameOver": false, "trick": null}
+      }
+    },
+    "stateTrickTaken": {
+      "type": "State",
+      "payload": {
+        "dealer": "PlayerFour",
+        "currentBid": ["PlayerTwo", 30],
+        "bidPassed": [],
+        "hands": [],
+        "kitty": [],
+        "tricks": [
+          [
+            ["PlayerOne", {"tag": "FaceCard", "contents": ["Hearts", "Ace"]}],
+            ["PlayerTwo", {"tag": "FaceCard", "contents": ["Spades", "King"]}],
+            ["PlayerThree", {"tag": "FaceCard", "contents": ["Hearts", "Two"]}],
+            ["PlayerFour", {"tag": "Joker"}]
+          ]
+        ],
+        "playerInControl": "PlayerTwo",
+        "firstCardPlayed": null,
+        "cardsInPlay": [],
+        "discarded": [],
+        "trump": "Spades",
+        "previousRounds": [],
+        "playersByConnId": {},
+        "g": {"type": "SMGen", "payload": {"seed": 0, "gamma": 16294208416658607535}},
+        "summary": {
+          "teamScores": [0, 0],
+          "gameOver": false,
+          "trick": {"takenBy": "PlayerTwo", "trickPoints": 40}
+        }
       }
     }
   },

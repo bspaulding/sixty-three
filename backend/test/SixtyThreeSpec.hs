@@ -1046,7 +1046,21 @@ playUntil movesLeft done chooseMove state
     noMove = pure (Left ("no legal move at " <> show state))
     apply move = case reducerSafe state move of
       Left err -> pure (Left (show move <> " was rejected: " <> err))
-      Right moved -> playUntil (movesLeft - 1) done chooseMove moved
+      Right moved
+        | summaryTrick (summarize moved) /= expectedTrick state move ->
+          pure (Left (show move <> " gave the wrong trick summary at " <> show state))
+        | otherwise -> playUntil (movesLeft - 1) done chooseMove moved
+
+-- The trick a move finishes, scored with the card that led it. The last trick
+-- of a round is not reported: the round is scored and the tricks cleared.
+expectedTrick :: GameState -> (Player, GameAction) -> Maybe TrickSummary
+expectedTrick state (player, Play card)
+  | Map.size trick == 4 && any (not . null . (`getHand` state)) (filter (/= player) players) =
+    uncurry TrickSummary . scoreTrickLed <$> getTrump state
+  where
+    trick = Map.insert player card (cardsInPlay state)
+    scoreTrickLed t = scoreTrick t (firstCardPlayed state) trick
+expectedTrick _ _ = Nothing
 
 -- Mostly passes and small raises: high bids usually fail, and a game full of
 -- failed bids takes a very long time to reach 200.
