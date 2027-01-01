@@ -8,6 +8,7 @@ import qualified Data.Map as Map
 import GameState
 import Player
 import PlayerView
+import SixtyThree
 import Test.Hspec
 
 -- | A round in which teams one/three and two/four took the given points.
@@ -30,8 +31,44 @@ trickTaken =
         ]
     }
 
+-- | A game whose rounds so far have left the teams on the given scores.
+scored :: Integer -> Integer -> GameState
+scored odds evens = initialGameState {previousRounds = [roundWith (PlayerOne, 0) odds evens]}
+
+-- | The last card of a round has been played. PlayerOne bid 25 and took no
+-- tricks, so finishing it costs teams one/three 25 points.
+lastCardPlayed :: Integer -> Integer -> GameState
+lastCardPlayed odds evens =
+  (scored odds evens) {currentBid = Just (PlayerOne, 25), trump = Just Spades}
+
 spec :: Spec
 spec = do
+  describe "the winner" $ do
+    it "is nobody while both teams are under 200" $
+      getWinner (scored 199 180) `shouldBe` Nothing
+
+    it "is the only team to reach 200" $ do
+      getWinner (scored 200 180) `shouldBe` Just TeamOneThree
+      getWinner (scored (-30) 200) `shouldBe` Just TeamTwoFour
+
+    it "is the higher score when both teams reach 200" $ do
+      getWinner (scored 210 205) `shouldBe` Just TeamOneThree
+      getWinner (scored 205 210) `shouldBe` Just TeamTwoFour
+
+    it "is nobody, and the game goes on, while the teams are tied at 200 or more" $ do
+      getWinner (scored 210 210) `shouldBe` Nothing
+      getGameOver (scored 210 210) `shouldBe` False
+
+    it "deals another round when a round ends in a tie at 200 or more" $ do
+      let next = maybeFinishRound (lastCardPlayed 235 210)
+      getTotalScore next `shouldBe` (210, 210)
+      map (length . (`getHand` next)) players `shouldBe` [12, 12, 12, 12]
+
+    it "deals no more once a round ends with one team ahead" $ do
+      let next = maybeFinishRound (lastCardPlayed 230 210)
+      getWinner next `shouldBe` Just TeamTwoFour
+      map (length . (`getHand` next)) players `shouldBe` [0, 0, 0, 0]
+
   describe "double 63" $ do
     it "scores the bidding team double when it takes all 63 points" $ do
       calcTotalScore [roundWith (PlayerOne, 126) 63 0] `shouldBe` (126, 0)
@@ -48,15 +85,15 @@ spec = do
 
   describe "summarize" $ do
     it "starts at no score, no winner and a game in progress" $
-      summarize initialGameState `shouldBe` Summary (0, 0) False Nothing
+      summarize initialGameState `shouldBe` Summary (0, 0) Nothing Nothing
 
     it "totals the score of each team" $ do
       let state = initialGameState {previousRounds = [roundWith (PlayerOne, 25) 40 23, roundWith (PlayerTwo, 30) 40 23]}
       summaryTeamScores (summarize state) `shouldBe` (80, -7)
 
-    it "reports the game over once a team reaches 200" $ do
+    it "names the winning team once the game is over" $ do
       let state = initialGameState {previousRounds = replicate 4 (roundWith (PlayerOne, 25) 50 13)}
-      summaryGameOver (summarize state) `shouldBe` True
+      summaryWinner (summarize state) `shouldBe` Just TeamOneThree
 
     it "gives a finished trick to the player in control, with its points" $
       summaryTrick (summarize trickTaken) `shouldBe` Just (TrickSummary PlayerTwo 40)
@@ -72,7 +109,7 @@ spec = do
         `shouldBe` Just
           ( object
               [ "teamScores" .= [0 :: Int, 0],
-                "gameOver" .= False,
+                "winner" .= Null,
                 "trick" .= object ["takenBy" .= ("PlayerTwo" :: String), "trickPoints" .= (40 :: Int)]
               ]
           )

@@ -14,6 +14,7 @@ import GamePlayer exposing (GamePlayer(..))
 import GameState exposing (GameState)
 import Json.Decode as D
 import Suit exposing (Suit(..))
+import Team exposing (Team(..))
 import Test exposing (..)
 import WSMessage exposing (Request(..), WSMessage(..))
 
@@ -98,6 +99,7 @@ expectedMessages =
     , ( "stateNewGame", State newGameState )
     , ( "stateMidRound", State midRoundState )
     , ( "stateTrickTaken", State trickTakenState )
+    , ( "stateGameWon", State gameWonState )
     , ( "sessionToken", SessionToken "secret-1" )
     , ( "resumedInGame"
       , Resumed
@@ -132,7 +134,16 @@ newGameState =
     , bidPassed = Dict.empty
     , tricks = []
     , previousRounds = []
-    , summary = { teamScores = ( 0, 0 ), gameOver = False, trick = Nothing }
+    , summary = { teamScores = ( 0, 0 ), winner = Nothing, trick = Nothing }
+    }
+
+
+gameWonState : GameState
+gameWonState =
+    { newGameState
+        | previousRounds =
+            [ ( ( PlayerOne, 25 ), [ ( "PlayerOne", 205 ), ( "PlayerTwo", 210 ) ] ) ]
+        , summary = { teamScores = ( 205, 210 ), winner = Just TeamTwoFour, trick = Nothing }
     }
 
 
@@ -157,7 +168,7 @@ midRoundState =
           , [ ( "PlayerOne", 20 ), ( "PlayerTwo", 5 ), ( "PlayerThree", 7 ), ( "PlayerFour", 0 ) ]
           )
         ]
-    , summary = { teamScores = ( 27, 5 ), gameOver = False, trick = Nothing }
+    , summary = { teamScores = ( 27, 5 ), winner = Nothing, trick = Nothing }
     }
 
 
@@ -177,7 +188,7 @@ trickTakenState =
             ]
         , summary =
             { teamScores = ( 0, 0 )
-            , gameOver = False
+            , winner = Nothing
             , trick = Just { takenBy = PlayerTwo, trickPoints = 40 }
             }
     }

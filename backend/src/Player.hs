@@ -14,3 +14,8 @@ instance ToJSONKey Player
 
 instance FromJSON Player
 
+-- | Partners sit opposite each other: players one and three, then two and four.
+data Team = TeamOneThree | TeamTwoFour
+  deriving (Eq, Generic, Show)
+
+instance ToJSON Team
