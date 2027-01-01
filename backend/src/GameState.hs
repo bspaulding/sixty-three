@@ -147,9 +147,13 @@ getCurrentPlayer :: GameState -> Player
 getCurrentPlayer = playerInControl
 
 getBiddingComplete :: GameState -> Bool
-getBiddingComplete state =
-  Just 126 == fmap snd (getBid state)
-    || 3 == length (filter id $ Map.elems (bidPassed state))
+getBiddingComplete state = biddingComplete (getBid state) (bidPassed state)
+
+-- | The auction's end, from what everyone at the table can see of it.
+biddingComplete :: Maybe (Player, Integer) -> Map.Map Player Bool -> Bool
+biddingComplete bid passed =
+  Just 126 == fmap snd bid
+    || 3 == length (filter id $ Map.elems passed)
 
 getKitty :: GameState -> [Card]
 getKitty = kitty

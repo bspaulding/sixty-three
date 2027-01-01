@@ -27,6 +27,7 @@ library
   exposed-modules:
       Card
       Confirmations
+      CpuPlayer
       GameAction
       GameState
       Import
@@ -99,6 +100,7 @@ test-suite sixty-three-test
   main-is: Spec.hs
   other-modules:
       ContractSpec
+      CpuPlayerSpec
       LeaveSpec
       PlayerViewSpec
       ReducerSafeConnsSpec
