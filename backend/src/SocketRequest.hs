@@ -13,9 +13,23 @@ data SocketRequest a
   | InitRoom String
   | -- | Gives up a seat in the named room for good.
     LeaveRoom String
+  | -- | Exchanges two seats, before the game starts.
+    SwapSeats SwapRequest
   | GameAction a
   | Resume ResumeRequest
   deriving (Eq, Generic, Show)
+
+-- | Names two seats of a room, numbered from one.
+data SwapRequest = SwapRequest
+  { roomCode :: String,
+    seat :: Int,
+    otherSeat :: Int
+  }
+  deriving (Eq, Generic, Show)
+
+instance ToJSON SwapRequest
+
+instance FromJSON SwapRequest
 
 -- | Asks to take over the connection that the token was issued to.
 data ResumeRequest = ResumeRequest

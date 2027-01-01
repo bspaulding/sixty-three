@@ -12,6 +12,7 @@ import Html exposing (..)
 import Html.Attributes exposing (..)
 import Html.Events exposing (..)
 import Json.Decode as D
+import Lobby
 import Maybe
 import Modal exposing (Modal(..))
 import Session exposing (Session, Status(..))
@@ -70,6 +71,10 @@ type alias Model =
 
     -- Who has given up a seat in this room's game, which is frozen if anyone.
     , departed : List WSMessage.Departure
+
+    -- Who sits where in this room, and the seat tapped first of two to swap.
+    , seats : List WSMessage.Seat
+    , selectedSeat : Maybe Int
     }
 
 
@@ -89,6 +94,8 @@ defaultInitState =
     , modals = Dict.empty
     , session = Session.connected
     , departed = []
+    , seats = []
+    , selectedSeat = Nothing
     }
 
 
@@ -138,6 +145,8 @@ midGameInitState =
     , debugMode = True
     , session = Session.connected
     , departed = []
+    , seats = []
+    , selectedSeat = Nothing
     }
 
 
@@ -175,6 +184,7 @@ type Msg
     | ToggleModal Modal
     | SocketClosed
     | LeaveRoom
+    | SeatClicked Int
 
 
 {-| Something `update` wants done outside the app. Commands cannot be inspected,
@@ -230,6 +240,9 @@ handle msg model =
 
                 Nothing ->
                     ( model, [] )
+
+        SeatClicked number ->
+            chooseSeat number model
 
         SocketClosed ->
             ( { model | session = Session.socketClosed model.session }, [] )
@@ -325,6 +338,25 @@ handle msg model =
               }
             , []
             )
+
+
+{-| The first tap picks a seat, and the second says which to swap it with.
+Tapping the same one again calls it off.
+-}
+chooseSeat : Int -> Model -> ( Model, List Outgoing )
+chooseSeat number model =
+    case ( model.roomId, model.selectedSeat ) of
+        ( Just roomId, Just first ) ->
+            ( { model | selectedSeat = Nothing }
+            , if first == number then
+                []
+
+              else
+                [ Request (WSMessage.SwapSeatsRequest { roomCode = roomId, seat = first, otherSeat = number }) ]
+            )
+
+        _ ->
+            ( { model | selectedSeat = Just number }, [] )
 
 
 sendAction : GameAction -> Outgoing
@@ -481,6 +513,10 @@ handleWsMessage model wsMsg =
         WSMessage.LeftRoom ->
             ( outOfRoom model, [] )
 
+        WSMessage.SeatsChanged seats ->
+            -- A seat already tapped may hold someone else now.
+            ( { model | seats = seats, selectedSeat = Nothing }, [] )
+
         WSMessage.SessionTakenOver ->
             withSession model (Session.takenOver model.session)
 
@@ -511,6 +547,8 @@ restore snapshot model =
         , playersById = playersFromNames snapshot.playerNamesById
         , gameState = snapshot.state
         , departed = snapshot.departed
+        , seats = snapshot.seats
+        , selectedSeat = Nothing
         , selectedCards = Set.empty
         , lastErrorMsg = Nothing
         , session = Session.resumed model.session
@@ -1144,7 +1182,19 @@ seatView model =
                     div [] [ text "This game has already started, so there is no seat for you." ]
 
         _ ->
-            div [] [ button [ id "start-game", onClick StartGame ] [ text "Start Game" ] ]
+            lobbyView model
+
+
+lobbyView : Model -> Html Msg
+lobbyView model =
+    Lobby.view
+        { seats = model.seats
+        , selected = model.selectedSeat
+        , connId = model.connId
+        , nameOf = \connId -> Dict.get connId model.playersById |> Maybe.map .name |> Maybe.withDefault "Unknown"
+        , onSeat = SeatClicked
+        , onStart = StartGame
+        }
 
 
 roomDescription : String -> Model -> Html msg

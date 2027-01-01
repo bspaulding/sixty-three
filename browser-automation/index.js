@@ -23,6 +23,10 @@ const {
 const APP_URL = process.env.APP_URL ?? "http://localhost:3001";
 const HEADLESS = true;
 const PLAYER_NAMES = ["one", "two", "three", "four"];
+// Seats are taken in join order, then two and three swap, so that the partners
+// of the game are not simply those who joined two apart.
+const SEATING = ["one", "three", "two", "four"];
+const SEAT_PLAYERS = ["PlayerOne", "PlayerTwo", "PlayerThree", "PlayerFour"];
 // Most play on phones, held upright; one plays on a desktop.
 const LARGE_PHONE = { width: 390, height: 844 };
 const SMALL_PHONE = { width: 360, height: 640 };
@@ -304,9 +308,11 @@ function pickTrumpMove({ page }) {
   );
 }
 
-// Seats are assigned by join order, so partners joined two apart.
-const partnerOf = (player, players) =>
-  players[(players.indexOf(player) + 2) % players.length];
+// Partners sit opposite each other.
+const partnerOf = (player, players) => {
+  const partner = SEATING[(SEATING.indexOf(player.name) + 2) % SEATING.length];
+  return players.find(({ name }) => name === partner);
+};
 
 async function discardMove(player, view, players) {
   const { page } = player;
@@ -605,6 +611,59 @@ async function assertLateJoinerHasNoSeat(browser, roomId) {
   await player.context.close();
 }
 
+// ---- Seats ----
+
+// Who the page shows in each seat, in order.
+const seatsOf = (page) => page.locator(".seat-occupant").allInnerTexts();
+
+// Every player sees these names in the seats, with their own one marked.
+async function assertSeated(players, names) {
+  await players.reduce(async (previous, player) => {
+    await previous;
+    const expected = names
+      .map((name) => (name === player.name ? `${name} (you)` : name))
+      .join(", ");
+    const shown = async () => (await seatsOf(player.page)).join(", ");
+    if (!(await eventually(async () => (await shown()) === expected))) {
+      throw await failure(
+        [player],
+        `the seats to hold ${expected}`,
+        `they hold ${await shown()}`
+      );
+    }
+  }, Promise.resolve());
+}
+
+// Anyone in the room can swap two seats, here the last to join.
+async function swapSeats(players) {
+  const { page } = players[players.length - 1];
+  await assertSeated(players, PLAYER_NAMES);
+  await page.click("#seat-2");
+  await page.click("#seat-3");
+  await assertSeated(players, SEATING);
+  await assertNoErrors(players);
+  console.log("seats two and three were swapped");
+  return players;
+}
+
+// The game puts each player where the lobby showed them.
+async function assertPlayingFromSeats(players) {
+  const misplaced = players.find(({ messages, name }) => {
+    const connId = messages.reduce(identityAfter, null);
+    const state = messages.map(stateOf).filter(Boolean).at(-1);
+    return (
+      state?.playersByConnId[connId] !== SEAT_PLAYERS[SEATING.indexOf(name)]
+    );
+  });
+  if (misplaced) {
+    throw await failure(
+      [misplaced],
+      "to play from the seat it had in the lobby",
+      "it does not"
+    );
+  }
+}
+
 // ---- Leaving for good ----
 
 const countOf = (page, selector) => page.locator(selector).count();
@@ -641,6 +700,7 @@ async function leaveRoom(player) {
 
 const CONTROLS = [
   "#start-game",
+  ".seat",
   "#enter-bid",
   "#submit-bid",
   "#pass-bid",
@@ -717,6 +777,8 @@ async function makeOneBid(players) {
 
 async function assertLeavingBeforeStart(players, roomId) {
   const [host, , , last] = players;
+  const names = players.map(({ name }) => name);
+  await assertSeated(players, names);
   await cancelLeaving(last);
   await leaveRoom(last);
   const gone = await eventually(
@@ -725,7 +787,9 @@ async function assertLeavingBeforeStart(players, roomId) {
   if (!gone) {
     throw await failure([host], `"${last.name}" to be gone`, "it is listed");
   }
+  await assertSeated(players.slice(0, 3), [...names.slice(0, 3), "Free"]);
   await enterRoom(last, roomId);
+  await assertSeated(players, names);
   console.log(`${last.name} left before the start, and joined again`);
 }
 
@@ -1004,12 +1068,10 @@ const takeTurns = (game) =>
     };
   }, Promise.resolve({ ...game, outcomes: [] }));
 
-// The server seats players in the reverse of the order they joined in, so the
-// first score column belongs to the last to join and their partner.
+// The first score column belongs to seats one and three, the second to two and
+// four.
 const winnerLine = (column) => {
-  const [first, third] = [...PLAYER_NAMES]
-    .reverse()
-    .filter((_name, seat) => seat % 2 === column);
+  const [first, third] = SEATING.filter((_name, seat) => seat % 2 === column);
   return `${first} and ${third} win!`;
 };
 
@@ -1140,15 +1202,18 @@ const LOBBY_REJOINS = [
 async function runTest(browser) {
   await assertBadTokenDiscarded(browser);
   await assertLeaving(browser);
+  // The rejoins must restore the swapped seats.
   const players = await LOBBY_REJOINS.reduce(
     async (previous, check) => rejoin(await previous, check),
-    joinPlayers(browser)
+    joinPlayers(browser).then(swapSeats)
   );
+  await assertSeated(players, SEATING);
   const [host] = players;
   await sendAndSync(host, players, "started the game", () =>
     host.page.click("#start-game")
   );
   await assertNoErrors(players);
+  await assertPlayingFromSeats(players);
   const roomId = await host.page.locator("#room-id").innerText();
   await assertLateJoinerHasNoSeat(browser, roomId);
   return playGame({

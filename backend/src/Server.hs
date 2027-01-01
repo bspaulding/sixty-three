@@ -17,6 +17,7 @@ import Data.Aeson
 import qualified Data.Text as T
 import Data.UUID as UUID
 import Data.UUID.V4 as UUID
+import GHC.IO.Exception (IOErrorType (ResourceVanished))
 import Network.HTTP.Types ()
 import Network.Wai
 import Network.Wai.Application.Static
@@ -25,6 +26,7 @@ import Network.WebSockets
 import ServerState
 import SocketRequest
 import SocketResponse
+import System.IO.Error (ioeGetErrorType)
 import System.Random
 import Token
 import WaiAppStatic.Types (unsafeToPiece)
@@ -45,7 +47,7 @@ app stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
       mapM_
         (reply client)
         [IdentifyConnection socketId :: SocketResponse view, SessionToken secret]
-      flip finally (leave socketId) . handle ignoreClientLeaving $
+      flip finally (leave socketId) . handle ignoreClientLeaving . handle ignoreReset $
         withPingThread conn 30 (return ()) $
           forever $ do
             msg <- receiveData conn
@@ -69,6 +71,13 @@ app stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
       CloseRequest _ _ -> return ()
       ConnectionClosed -> return ()
       _ -> throwIO e
+
+    -- A client that goes with a message still unread resets the connection,
+    -- which is only another way of leaving.
+    ignoreReset :: IOException -> IO ()
+    ignoreReset e
+      | ioeGetErrorType e == ResourceVanished = return ()
+      | otherwise = throwIO e
 
     -- A socket can close before its handler has noticed. Failing to send to it
     -- must not end the sender's handler or lose the sender's change.

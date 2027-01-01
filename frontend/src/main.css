@@ -318,3 +318,42 @@ button.reset {
   border: 1px solid black;
   border-radius: 4px;
 }
+
+.seats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 320px;
+  margin: 0 auto 16px;
+  padding: 0 16px;
+}
+
+.seat {
+  display: grid;
+  grid-template-columns: 4em 1fr auto;
+  gap: 8px;
+  align-items: center;
+  font: inherit;
+  color: black;
+  background: #fcfcfc;
+  padding: 12px;
+  border: 2px solid transparent;
+  border-radius: 4px;
+}
+
+.seat.team-odd {
+  border-left: 8px solid #1565c0;
+}
+
+.seat.team-even {
+  border-left: 8px solid #ef6c00;
+}
+
+.seat.selected {
+  outline: 3px solid #ffeb3b;
+}
+
+.seat-occupant {
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
