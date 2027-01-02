@@ -8,7 +8,7 @@ module ServerSpec (spec) where
 import Control.Concurrent (MVar, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar, threadDelay)
 import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
 import Control.Exception (Handler (..), IOException, SomeException, catch, catches, throwIO, try)
-import Control.Monad (replicateM, void)
+import Control.Monad (replicateM, replicateM_, void)
 import Data.Aeson
 import Data.Aeson.Types (parseMaybe)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -20,6 +20,7 @@ import GameAction
 import GameState (GameState)
 import Player
 import Network.Wai (Application)
+import Outbox (Outbox)
 import Network.Wai.Handler.Warp (Port, testWithApplication, withApplication)
 import qualified Network.WebSockets as WS
 import Server
@@ -48,8 +49,12 @@ newAppWith schedule = snd <$> newServer schedule noNotices
 noNotices :: NoticeSchedule
 noNotices = NoticeSchedule (const (pure ()))
 
-newServer :: CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS WS.Connection GameState), Application)
+newServer :: CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS (Outbox WS.Message) GameState), Application)
 newServer = newServerKeeping patient
+
+-- | More than any client which is reading falls behind by.
+roomy :: QueueLimit
+roomy = QueueLimit 256
 
 -- | Long enough that no client is given up on during a test.
 patient :: KeepAlive
@@ -59,11 +64,14 @@ patient = KeepAlive 30 90
 impatient :: KeepAlive
 impatient = KeepAlive 1 3
 
-newServerKeeping :: KeepAlive -> CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS WS.Connection GameState), Application)
-newServerKeeping keepAlive cpu notices = do
+newServerKeeping :: KeepAlive -> CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS (Outbox WS.Message) GameState), Application)
+newServerKeeping = newServerWith roomy
+
+newServerWith :: QueueLimit -> KeepAlive -> CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS (Outbox WS.Message) GameState), Application)
+newServerWith limit keepAlive cpu notices = do
   setStdGen (mkStdGen 1)
   stateM <- newMVar newServerStateWS
-  pure (stateM, app cpu notices keepAlive stateM sixtyThree)
+  pure (stateM, app cpu notices keepAlive limit stateM sixtyThree)
 
 -- | A server whose notices of dropped connections wait for the test to send
 -- them.
@@ -95,7 +103,7 @@ disconnectedIn conn = receiveType "ConnectionsChanged" conn >>= requireField "di
 -- depends on how long anything takes.
 data Held = Held
   { heldPort :: Port,
-    heldState :: MVar (ServerStateWS WS.Connection GameState),
+    heldState :: MVar (ServerStateWS (Outbox WS.Message) GameState),
     -- | The turns asked for and not yet taken, oldest first.
     heldTurns :: Chan (IO ()),
     heldCount :: IORef Int
@@ -205,6 +213,39 @@ closeCleanly conn = do
 
 withClient :: Port -> (WS.Connection -> IO a) -> IO a
 withClient port = WS.runClient "127.0.0.1" port "/"
+
+-- | Far more than the sockets between a server and a client can hold, so that
+-- whatever is sent to one that is not reading has to wait.
+largeName :: String
+largeName = replicate (256 * 1024) 'a'
+
+-- | Each change is told to the whole room, and the next is only asked for once
+-- the last has come back.
+renameRepeatedly :: Int -> WS.Connection -> IO ()
+renameRepeatedly times conn =
+  replicateM_ times $ do
+    send conn (SetPlayerName largeName)
+    void (receiveType "PlayerNameChanged" conn)
+
+-- | Renames until told that someone has gone, and says who.
+renameUntilDisconnected :: Int -> WS.Connection -> IO [String]
+renameUntilDisconnected 0 _ = fail "nobody was disconnected"
+renameUntilDisconnected times conn = do
+  send conn (SetPlayerName largeName)
+  message <- timeout 5000000 (WS.receiveData conn) >>= maybe (fail "timed out waiting for a message") (either fail pure . eitherDecode)
+  case field "type" message :: Maybe String of
+    Just "ConnectionsChanged" -> requireField "disconnected" message
+    _ -> renameUntilDisconnected (times - 1) conn
+
+closeRequest :: WS.ConnectionException -> Bool
+closeRequest e = case e of
+  WS.CloseRequest _ _ -> True
+  _ -> False
+
+isPong :: Maybe WS.Message -> Bool
+isPong message = case message of
+  Just (WS.ControlMessage (WS.Pong payload)) -> payload == "there?"
+  _ -> False
 
 send :: WS.Connection -> SocketRequest GameAction -> IO ()
 send conn = WS.sendTextData conn . encode
@@ -421,6 +462,46 @@ spec = describe "app" $ do
           closeCleanly grace
           timeout 5000000 (takeMVar waiting) `shouldReturn` Just ()
           nothingBefore ada
+
+  describe "a client that never reads" $ do
+    it "does not stop the others, even while it is still connected" $
+      withServer $ \port ->
+        withPair port $ \_ _ ada _ -> do
+          renameRepeatedly 48 ada
+          withClient port $ \joan -> void (createRoom joan)
+
+    -- Patient with pings, so only the queue can be why it is dropped.
+    it "is taken to have left once too much waits for it, and can come back" $ do
+      (_, server) <- newServerWith (QueueLimit 8) patient (afterDelay (CpuDelay 0)) (noticeAfter (NoticeDelay 0))
+      testWithApplication (pure server) $ \port ->
+        withPair port $ \_ (graceId, token) ada grace -> do
+          renameUntilDisconnected 64 ada `shouldReturn` [graceId]
+          withClient port $ \again -> do
+            snapshot <- resume token "tab-2" False "Resumed" again
+            requireField "connId" snapshot `shouldReturn` graceId
+            seats <- requireField "seats" snapshot :: IO [Value]
+            mapMaybe (field "connId") seats `shouldContain` [graceId]
+          closedByServer grace `shouldReturn` True
+
+  describe "the order of what is sent" $ do
+    -- Nothing is read until the close has been sent, so most of the answers
+    -- are still waiting when the server comes to it.
+    it "answers what was asked before a close, and then the close" $
+      withServer $ \port ->
+        withClient port $ \conn -> do
+          _ <- greeting conn
+          replicateM_ 48 (send conn (SetPlayerName largeName))
+          WS.sendClose conn (T.pack "bye")
+          replicateM 48 (nextType conn) `shouldReturn` replicate 48 (Just "PlayerNameChanged")
+          WS.receiveDataMessage conn `shouldThrow` closeRequest
+
+    it "answers a ping" $
+      withServer $ \port ->
+        withClient port $ \conn -> do
+          _ <- greeting conn
+          WS.sendPing conn (T.pack "there?")
+          timeout 5000000 (WS.receive conn)
+            >>= (`shouldSatisfy` isPong)
 
   describe "a client that stops answering" $ do
     -- A client of this library only answers pings while it is reading, so one

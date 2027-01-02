@@ -6,7 +6,6 @@ import Data.List (find, intercalate, sort)
 import qualified Data.Map as Map
 import qualified Data.Maybe as Maybe
 import qualified Data.Set as Set
-import qualified Network.WebSockets as WS
 import Seat
 import SocketRequest
 import qualified SocketResponse
@@ -96,9 +95,6 @@ data ServerStateWS conn a = ServerStateWS
   { clientsById :: Map.Map ConnId (Client conn),
     serverState :: ServerState a
   }
-
-instance Show WS.Connection where
-  show conn = "<wsconn>"
 
 newServerStateWS :: ServerStateWS conn a
 newServerStateWS =
