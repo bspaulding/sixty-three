@@ -76,7 +76,8 @@ expectedMessages =
       ("playerLeftGame", PlayerLeftRoom "conn-2" [Departure "conn-2" "Grace"]),
       ("resumedAfterDeparture", Resumed (Snapshot "conn-1" (Just "abcd") (Map.fromList [("conn-1", "Ada")]) (Just (viewFor "conn-1" midRoundState)) [Departure "conn-2" "Grace"] [PersonSeat "conn-1", CpuSeat, CpuSeat, CpuSeat])),
       ("leftRoom", LeftRoom),
-      ("seatsChanged", SeatsChanged twoSeated)
+      ("seatsChanged", SeatsChanged twoSeated),
+      ("connectionsChanged", ConnectionsChanged ["conn-2"])
     ]
 
 twoSeated :: [Seat]

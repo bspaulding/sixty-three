@@ -65,7 +65,7 @@ library
     , wai-app-static
     , wai-websockets
     , warp
-    , websockets
+    , websockets >=0.13
   default-language: Haskell2010
 
 executable sixty-three-exe
@@ -93,13 +93,14 @@ executable sixty-three-exe
     , wai-app-static
     , wai-websockets
     , warp
-    , websockets
+    , websockets >=0.13
   default-language: Haskell2010
 
 test-suite sixty-three-test
   type: exitcode-stdio-1.0
   main-is: Spec.hs
   other-modules:
+      ConnectionSpec
       ContractSpec
       CpuPlayerSpec
       CpuTurnSpec
@@ -138,5 +139,5 @@ test-suite sixty-three-test
     , wai-app-static
     , wai-websockets
     , warp
-    , websockets
+    , websockets >=0.13
   default-language: Haskell2010

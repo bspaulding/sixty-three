@@ -28,6 +28,8 @@ data SocketResponse a
     LeftRoom
   | -- | Who is in each seat of the receiver's room, in seat order.
     SeatsChanged {seats :: [Seat]}
+  | -- | The members of the receiver's room who are shown as disconnected.
+    ConnectionsChanged {disconnected :: [String]}
   deriving (Eq, Generic, Show)
 
 -- | A player who gave up their seat, by the name they had then.

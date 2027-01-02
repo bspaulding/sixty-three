@@ -1174,6 +1174,112 @@ async function assertLeaving(browser) {
   await Promise.all(players.map((p) => p.context.close()));
 }
 
+// ---- Who is connected ----
+
+// Who a page shows a connection status for, and whom of those as disconnected,
+// in the lobby and in a game alike.
+const presenceOf = (page) =>
+  page.evaluate(() => {
+    const named = [...document.querySelectorAll(".presence")].map((badge) => {
+      const entry = badge.closest(".seat, li");
+      const name =
+        entry.querySelector(".seat-occupant")?.textContent ??
+        entry.firstChild.textContent.trim();
+      return { name, gone: badge.textContent === "disconnected" };
+    });
+    const namesOf = (entries) => entries.map(({ name }) => name).sort();
+    return {
+      shown: namesOf(named),
+      gone: namesOf(named.filter(({ gone }) => gone)),
+      waiting: document.querySelectorAll(".presence-waiting").length > 0,
+    };
+  });
+
+// Each player is shown the status of all the others, and those named in `gone`
+// as disconnected.
+async function assertPresence(players, { gone, inGame }) {
+  await players.reduce(async (previous, player) => {
+    await previous;
+    const expected = JSON.stringify({
+      shown: PLAYER_NAMES.filter((name) => name !== player.name).sort(),
+      gone,
+      waiting: inGame && gone.length > 0,
+    });
+    const shown = async () => JSON.stringify(await presenceOf(player.page));
+    if (!(await eventually(async () => (await shown()) === expected))) {
+      throw await failure(
+        [player],
+        `it to show connections as ${expected}`,
+        `it shows ${await shown()}`
+      );
+    }
+  }, Promise.resolve());
+}
+
+// Closes the player's page, and resolves to the others.
+async function closePage(players, player) {
+  await player.page.close();
+  return players.filter(({ name }) => name !== player.name);
+}
+
+// Opens it again, and resolves to all of them.
+async function openAgain(players, player) {
+  const reopened = { ...player, ...(await openTab(player.context)) };
+  await reopened.page.goto(APP_URL);
+  await reopened.page.waitForSelector("#room-id");
+  return replacing(players, reopened);
+}
+
+async function assertStartRefused(host, missing) {
+  const expected = `Cannot start while ${missing} is disconnected.`;
+  await host.page.click("#start-game");
+  const refused = async () =>
+    (await snapshot(host.page)).errors.join() === expected;
+  if (!(await eventually(refused))) {
+    throw await failure([host], `it to say "${expected}"`, "it does not");
+  }
+}
+
+// The one whose turn it is goes. The others are told, nothing is played for
+// them however long they are gone, and coming back lets the game go on.
+async function assertGameWaits(players) {
+  const views = await snapshots(players);
+  const bidder = players[views.findIndex((view) => phaseOf(view) === "bid")];
+  const others = await closePage(players, bidder);
+  await assertPresence(others, { gone: [bidder.name], inGame: true });
+  const heard = others.map(({ messages }) => messages.length);
+  await sleep(SETTLE_MS);
+  const moved = others.find(({ messages }, index) =>
+    messages.slice(heard[index]).some(({ type }) => type === "State")
+  );
+  if (moved) {
+    throw await failure([moved], "the game to wait", "it went on");
+  }
+  await assertNoErrors(others);
+  const back = await openAgain(players, bidder);
+  await assertPresence(back, { gone: [], inGame: true });
+  await makeOneBid(back);
+  console.log(`the game waited for ${bidder.name} while disconnected`);
+  return back;
+}
+
+// Dropping out is shown to the others, before the game and during it.
+async function assertConnectionsShown(browser) {
+  const joined = await joinPlayers(browser);
+  const [host, dropper] = joined;
+  await assertPresence(joined, { gone: [], inGame: false });
+  const others = await closePage(joined, dropper);
+  await assertPresence(others, { gone: [dropper.name], inGame: false });
+  await assertStartRefused(host, dropper.name);
+  const back = await openAgain(joined, dropper);
+  await assertPresence(back, { gone: [], inGame: false });
+  console.log(`${dropper.name} was shown as disconnected in the lobby`);
+  await startGame(back);
+  await assertPresence(back, { gone: [], inGame: true });
+  const players = await assertGameWaits(back);
+  await Promise.all(players.map((p) => p.context.close()));
+}
+
 // ---- Tabs ----
 
 // Keeps hold of each socket the app opens, so that a check can drop one.
@@ -1498,6 +1604,7 @@ async function runTest(browser) {
   await assertPlayingAlone(browser);
   await assertPlayingAsPartners(browser);
   await assertLeaving(browser);
+  await assertConnectionsShown(browser);
   // The rejoins must restore the swapped seats.
   const players = await LOBBY_REJOINS.reduce(
     async (previous, check) => rejoin(await previous, check),

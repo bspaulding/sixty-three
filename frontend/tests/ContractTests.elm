@@ -136,6 +136,7 @@ expectedMessages =
     , ( "playerLeftGame", PlayerLeftRoom "conn-2" [ { connId = "conn-2", name = "Grace" } ] )
     , ( "leftRoom", LeftRoom )
     , ( "seatsChanged", SeatsChanged twoSeated )
+    , ( "connectionsChanged", ConnectionsChanged [ "conn-2" ] )
     , ( "resumeRejected", ResumeRejected )
     , ( "sessionTakenOver", SessionTakenOver )
     ]
