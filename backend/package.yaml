@@ -36,6 +36,8 @@ dependencies:
 - uuid
 - aeson
 - entropy
+- async
+- stm
 
 ghc-options:
 - -Wall

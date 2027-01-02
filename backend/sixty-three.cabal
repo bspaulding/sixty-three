@@ -31,6 +31,8 @@ library
       GameAction
       GameState
       Import
+      Outbox
+      Peer
       Player
       PlayerView
       Run
@@ -51,6 +53,7 @@ library
   ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wpartial-fields -Wredundant-constraints
   build-depends:
       aeson
+    , async
     , base >=4.17 && <10
     , bytestring
     , containers
@@ -59,6 +62,7 @@ library
     , random
     , rio >=0.1.12.0
     , splitmix >=0.1.1
+    , stm
     , text
     , uuid
     , wai
@@ -77,6 +81,7 @@ executable sixty-three-exe
   ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wpartial-fields -Wredundant-constraints -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       aeson
+    , async
     , base >=4.17 && <10
     , bytestring
     , containers
@@ -87,6 +92,7 @@ executable sixty-three-exe
     , rio >=0.1.12.0
     , sixty-three
     , splitmix >=0.1.1
+    , stm
     , text
     , uuid
     , wai
@@ -105,6 +111,7 @@ test-suite sixty-three-test
       CpuPlayerSpec
       CpuTurnSpec
       LeaveSpec
+      OutboxSpec
       PlayerViewSpec
       ReducerSafeConnsSpec
       SeatsSpec
@@ -123,6 +130,7 @@ test-suite sixty-three-test
   build-depends:
       QuickCheck
     , aeson
+    , async
     , base >=4.17 && <10
     , bytestring
     , containers
@@ -133,6 +141,7 @@ test-suite sixty-three-test
     , rio >=0.1.12.0
     , sixty-three
     , splitmix >=0.1.1
+    , stm
     , text
     , uuid
     , wai

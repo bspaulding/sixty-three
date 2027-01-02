@@ -68,6 +68,11 @@ secondsFrom variable fallback = maybe (Right fallback) parse
       Just number | number > 0 -> Right number
       _ -> Left (variable ++ " must be a number of seconds above zero, not " ++ show setting)
 
+-- | How many messages may wait for one client before it is given up on. Far
+-- more than one which is keeping up is ever behind by.
+queueLimit :: QueueLimit
+queueLimit = QueueLimit 256
+
 run :: RIO App ()
 run = do
   delay <- setting "CPU_DELAY_MS" cpuDelayFrom
@@ -77,6 +82,6 @@ run = do
   keepAlive <- either throwString pure (keepAliveFrom pings pongs)
   logInfo "Running on port 3000"
   initialState <- newMVar newServerStateWS
-  liftIO $ runEnv 3000 (app (afterDelay delay) (noticeAfter notice) keepAlive initialState sixtyThree)
+  liftIO $ runEnv 3000 (app (afterDelay delay) (noticeAfter notice) keepAlive queueLimit initialState sixtyThree)
   where
     setting variable parse = liftIO (lookupEnv variable) >>= either throwString pure . parse
