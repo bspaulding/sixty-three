@@ -159,6 +159,7 @@ const onPhones = {
   confirmations: 0,
   tables: 0,
   cardValues: 0,
+  disconnections: 0,
   actions: new Set(),
 };
 const isPhone = (page) => page.viewportSize().width < DESKTOP.width;
@@ -1213,6 +1214,8 @@ async function assertPresence(players, { gone, inGame }) {
         `it shows ${await shown()}`
       );
     }
+    await assertFitsPhone(player);
+    if (gone.length > 0 && isPhone(player.page)) onPhones.disconnections += 1;
   }, Promise.resolve());
 }
 

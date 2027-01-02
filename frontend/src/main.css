@@ -96,12 +96,16 @@ input {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+  gap: 6px;
+  padding: 4px;
 }
 
 .bid-form input {
-  width: 6em;
+  width: 4.5em;
+}
+
+.bid-form > button:not(.card) {
+  padding: 0 10px;
 }
 
 .trump-choices {
@@ -292,11 +296,13 @@ input {
   margin: 0 auto;
 }
 
-.show-card-values {
+.table-area > .show-card-values:not(.card) {
   position: absolute;
   bottom: 0;
-  left: 4px;
-  width: 84px;
+  left: 2px;
+  width: 64px;
+  padding: 0;
+  font-size: 13px;
 }
 
 /* An empty place on the table is as large as the card which will fill it. */
@@ -379,6 +385,11 @@ input {
 
   .winning-player {
     font-size: 1.2em;
+  }
+
+  .room-header {
+    padding: 2px 8px;
+    font-size: 14px;
   }
 
   .departed {
@@ -551,4 +562,18 @@ button.reset:not(.card) {
 .seat .presence-gone {
   width: fit-content;
   margin: 0 auto;
+}
+
+/* Where the height is needed for the table. */
+@media (max-width: 500px), (max-height: 800px) {
+  .roster {
+    gap: 0 12px;
+    margin: 0 8px;
+    font-size: 14px;
+  }
+
+  .presence-waiting {
+    margin: 2px 8px;
+    font-size: 14px;
+  }
 }

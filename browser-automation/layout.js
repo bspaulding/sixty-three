@@ -65,7 +65,25 @@ const readLayout = (page) =>
             )
           )
         : 0;
+      // Whether the card values button sits on a seat's card or name.
+      const button = document.querySelector(".show-card-values");
+      const covers = (one, other) =>
+        one.left < other.right &&
+        other.left < one.right &&
+        one.top < other.bottom &&
+        other.top < one.bottom;
+      const crowded = Boolean(
+        button &&
+          [...document.querySelectorAll(".cards-in-play > div > div")].some(
+            (element) =>
+              covers(
+                button.getBoundingClientRect(),
+                element.getBoundingClientRect()
+              )
+          )
+      );
       return {
+        crowded,
         wide: document.documentElement.scrollWidth > window.innerWidth,
         small: controls
           .filter((element) => {
@@ -89,7 +107,8 @@ const readLayout = (page) =>
     { actions: ACTIONS, minTarget: MIN_TARGET }
   );
 
-const problemsIn = ({ wide, small, outOfReach, hidden }) => [
+const problemsIn = ({ wide, small, outOfReach, hidden, crowded }) => [
+  ...(crowded ? ["the card values button covers the table"] : []),
   ...(wide ? ["it scrolls sideways"] : []),
   ...(small.length > 0
     ? [`these are too small to tap: ${small.join(", ")}`]
