@@ -1,8 +1,8 @@
 -- | Telling a room who has lost their connection, once a drop has lasted.
 module ConnectionSpec (spec) where
 
-import Run (noticeDelayFrom)
-import Server (NoticeDelay (..))
+import Run (keepAliveFrom, noticeDelayFrom)
+import Server (KeepAlive (..), NoticeDelay (..))
 import ServerState
 import SocketRequest
 import SocketResponse
@@ -159,3 +159,22 @@ spec = do
     it "must be a whole number of milliseconds, and not negative" $
       map (either (const "refused") show . noticeDelayFrom . Just) ["-1", "soon", ""]
         `shouldBe` replicate 3 "refused"
+
+  describe "how long a silent client is kept" $ do
+    it "is fifteen seconds, pinging every five, unless set" $
+      keepAliveFrom Nothing Nothing `shouldBe` Right (KeepAlive 5 15)
+
+    it "is set in seconds" $
+      keepAliveFrom (Just "2") (Just "7") `shouldBe` Right (KeepAlive 2 7)
+
+    it "must be whole and positive, and longer than the time between pings" $
+      map
+        (either (const "refused") show . uncurry keepAliveFrom)
+        [ (Just "0", Nothing),
+          (Just "-1", Nothing),
+          (Nothing, Just "soon"),
+          (Nothing, Just "1.5"),
+          (Just "10", Just "10"),
+          (Nothing, Just "4")
+        ]
+        `shouldBe` replicate 6 "refused"

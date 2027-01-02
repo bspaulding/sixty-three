@@ -9,11 +9,12 @@
 -- - Each connection in the room is sent its own view of the new state, never the state itself
 -- - Each change to a game asks, after a pause, what its CPU seats would do next
 -- - A dropped connection is only told to its room if it lasts
+-- - A connection which stops answering pings is dropped
 
-module Server (CpuDelay (..), CpuSchedule (..), NoticeDelay (..), NoticeSchedule (..), afterDelay, noticeAfter, app) where
+module Server (CpuDelay (..), CpuSchedule (..), KeepAlive (..), NoticeDelay (..), NoticeSchedule (..), afterDelay, noticeAfter, app) where
 
 import Control.Concurrent (MVar, forkIO, modifyMVar_, threadDelay)
-import Control.Exception (Handler (..), IOException, catches, finally, handle, throwIO)
+import Control.Exception (Handler (..), IOException, catches, finally, handle, throwIO, uninterruptibleMask_)
 import Control.Monad (forever, void)
 import Data.Aeson
 import qualified Data.Text as T
@@ -25,6 +26,7 @@ import Network.Wai
 import Network.Wai.Application.Static
 import Network.Wai.Handler.WebSockets
 import Network.WebSockets
+import Network.WebSockets.Connection.PingPong (PongTimeout (..))
 import ServerState
 import SocketRequest
 import SocketResponse
@@ -59,11 +61,26 @@ newtype NoticeSchedule = NoticeSchedule (IO () -> IO ())
 noticeAfter :: NoticeDelay -> NoticeSchedule
 noticeAfter (NoticeDelay delay) = NoticeSchedule (pausedBy delay)
 
+-- | How a socket which has gone without closing is found out, as when a phone
+-- loses its signal. It is pinged every so often, and given up on if no answer
+-- has come for `pongSeconds`, which must be the longer of the two.
+data KeepAlive = KeepAlive
+  { pingSeconds :: Int,
+    pongSeconds :: Int
+  }
+  deriving (Eq, Show)
+
+-- | Serves a connection until it ends, or it stops answering, which raises
+-- `PongTimeout`. Answers are only seen while the connection is being read.
+keepingAlive :: KeepAlive -> Connection -> IO () -> IO ()
+keepingAlive (KeepAlive ping pong) conn serve =
+  withPingPong defaultPingPongOptions {pingInterval = ping, pongTimeout = pong} conn (const serve)
+
 pausedBy :: Int -> IO () -> IO ()
 pausedBy delay action = void (forkIO (threadDelay delay >> action))
 
-app :: forall s action view. (ToJSON view, FromJSON action, Show action) => CpuSchedule -> NoticeSchedule -> MVar (ServerStateWS Connection s) -> Game s action view -> Application
-app (CpuSchedule later) (NoticeSchedule noticeLater) stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
+app :: forall s action view. (ToJSON view, FromJSON action, Show action) => CpuSchedule -> NoticeSchedule -> KeepAlive -> MVar (ServerStateWS Connection s) -> Game s action view -> Application
+app (CpuSchedule later) (NoticeSchedule noticeLater) keepAlive stateM game = websocketsOr defaultConnectionOptions wsApp backupApp
   where
     wsApp :: ServerApp
     wsApp pending_conn = do
@@ -78,14 +95,16 @@ app (CpuSchedule later) (NoticeSchedule noticeLater) stateM game = websocketsOr 
       mapM_
         (reply client)
         [IdentifyConnection socketId :: SocketResponse view, SessionToken secret]
-      flip finally (leave socketId) . handle ignoreClientLeaving . handle ignoreReset $
-        withPingThread conn 30 (return ()) $
+      flip finally (leave socketId) . handle ignoreSilence . handle ignoreClientLeaving . handle ignoreReset $
+        keepingAlive keepAlive conn $
           forever $ do
             msg <- receiveData conn
             case (decode msg :: Maybe (SocketRequest action)) of
               Just socketRequest -> do
                 print socketRequest
-                change $ \state -> do
+                -- Giving up on the client must not stop a change half way,
+                -- with some told of it and the state as it was.
+                uninterruptibleMask_ . change $ \state -> do
                   stdGen <- newStdGen
                   return (handleRequest game stdGen socketId socketRequest state)
               Nothing -> do
@@ -119,6 +138,10 @@ app (CpuSchedule later) (NoticeSchedule noticeLater) stateM game = websocketsOr 
       CloseRequest _ _ -> return ()
       ConnectionClosed -> return ()
       _ -> throwIO e
+
+    -- A client which has stopped answering has left too.
+    ignoreSilence :: PongTimeout -> IO ()
+    ignoreSilence PongTimeout = return ()
 
     -- A client that goes with a message still unread resets the connection,
     -- which is only another way of leaving.

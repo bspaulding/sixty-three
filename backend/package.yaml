@@ -28,7 +28,7 @@ dependencies:
 - containers
 - wai
 - wai-websockets
-- websockets
+- websockets >= 0.13
 - http-types
 - warp
 - bytestring

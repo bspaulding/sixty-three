@@ -1193,6 +1193,7 @@ rosterView model =
             List.map (\connId -> ( connId, nameOf model connId )) others
                 |> List.sortBy Tuple.second
         , disconnected = model.disconnected
+        , won = Maybe.andThen (.summary >> .winner) model.gameState /= Nothing
         }
 
 

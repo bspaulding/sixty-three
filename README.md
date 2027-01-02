@@ -16,6 +16,6 @@ The frontend is written in [Elm](elm-lang.org). You will need [nodejs](nodejs.or
 
 Seats that no person holds are played by the computer, which waits a second before each move. Set `CPU_DELAY_MS` to change that.
 
-A player who loses their connection is shown as disconnected after three seconds, and the game waits for them. Set `DISCONNECT_NOTICE_MS` to change that delay.
+A player who loses their connection is shown as disconnected, and the game waits for them. A closed page or app is noticed at once and shown three seconds later; set `DISCONNECT_NOTICE_MS` to change that delay. A connection lost silently, as when a phone loses its signal, is found by pinging it: after about fifteen seconds without an answer it is closed, and then shown after the same delay. Set `PING_INTERVAL_SECONDS` (5) and `PONG_TIMEOUT_SECONDS` (15) to change that.
 
 There are also some acceptance tests written using JavaScript in the `browser-automation` directory. `npm ci && node index.js` in there to run those.

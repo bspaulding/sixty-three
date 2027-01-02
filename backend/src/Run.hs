@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE NoImplicitPrelude #-}
 
-module Run (run, sixtyThree, cpuDelayFrom, noticeDelayFrom) where
+module Run (run, sixtyThree, cpuDelayFrom, noticeDelayFrom, keepAliveFrom) where
 
 import CpuPlayer (chooseMove)
 import qualified Data.Map as Map
@@ -50,12 +50,33 @@ microsecondsFrom variable fallback = maybe (Right (microseconds fallback)) parse
       Just number | number >= 0 -> Right (microseconds number)
       _ -> Left (variable ++ " must be a number of milliseconds, not " ++ show setting)
 
+-- | Reads the settings of how often a client is pinged, and how long it may go
+-- without answering, in seconds. The defaults find a lost phone within fifteen
+-- seconds, which rides out a short gap in its signal.
+keepAliveFrom :: Maybe String -> Maybe String -> Either String KeepAlive
+keepAliveFrom pingSetting pongSetting = do
+  ping <- secondsFrom "PING_INTERVAL_SECONDS" 5 pingSetting
+  pong <- secondsFrom "PONG_TIMEOUT_SECONDS" 15 pongSetting
+  if pong > ping
+    then Right (KeepAlive ping pong)
+    else Left "PONG_TIMEOUT_SECONDS must be longer than PING_INTERVAL_SECONDS"
+
+secondsFrom :: String -> Int -> Maybe String -> Either String Int
+secondsFrom variable fallback = maybe (Right fallback) parse
+  where
+    parse setting = case readMaybe setting of
+      Just number | number > 0 -> Right number
+      _ -> Left (variable ++ " must be a number of seconds above zero, not " ++ show setting)
+
 run :: RIO App ()
 run = do
   delay <- setting "CPU_DELAY_MS" cpuDelayFrom
   notice <- setting "DISCONNECT_NOTICE_MS" noticeDelayFrom
+  pings <- liftIO (lookupEnv "PING_INTERVAL_SECONDS")
+  pongs <- liftIO (lookupEnv "PONG_TIMEOUT_SECONDS")
+  keepAlive <- either throwString pure (keepAliveFrom pings pongs)
   logInfo "Running on port 3000"
   initialState <- newMVar newServerStateWS
-  liftIO $ runEnv 3000 (app (afterDelay delay) (noticeAfter notice) initialState sixtyThree)
+  liftIO $ runEnv 3000 (app (afterDelay delay) (noticeAfter notice) keepAlive initialState sixtyThree)
   where
     setting variable parse = liftIO (lookupEnv variable) >>= either throwString pure . parse

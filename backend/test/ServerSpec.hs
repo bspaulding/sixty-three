@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -- | End to end tests of the websocket server, using the same `app` that the
 -- executable runs, so that per-request effects in Server are covered.
@@ -6,13 +7,14 @@ module ServerSpec (spec) where
 
 import Control.Concurrent (MVar, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar, threadDelay)
 import Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
-import Control.Exception (SomeException, catch, throwIO, try)
+import Control.Exception (Handler (..), IOException, SomeException, catch, catches, throwIO, try)
 import Control.Monad (replicateM, void)
 import Data.Aeson
 import Data.Aeson.Types (parseMaybe)
 import GHC.Clock (getMonotonicTimeNSec)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map as Map
+import Data.Maybe (isJust, mapMaybe)
 import qualified Data.Text as T
 import GameAction
 import GameState (GameState)
@@ -47,10 +49,21 @@ noNotices :: NoticeSchedule
 noNotices = NoticeSchedule (const (pure ()))
 
 newServer :: CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS WS.Connection GameState), Application)
-newServer cpu notices = do
+newServer = newServerKeeping patient
+
+-- | Long enough that no client is given up on during a test.
+patient :: KeepAlive
+patient = KeepAlive 30 90
+
+-- | Short enough to wait for. The library counts in whole seconds.
+impatient :: KeepAlive
+impatient = KeepAlive 1 3
+
+newServerKeeping :: KeepAlive -> CpuSchedule -> NoticeSchedule -> IO (MVar (ServerStateWS WS.Connection GameState), Application)
+newServerKeeping keepAlive cpu notices = do
   setStdGen (mkStdGen 1)
   stateM <- newMVar newServerStateWS
-  pure (stateM, app cpu notices stateM sixtyThree)
+  pure (stateM, app cpu notices keepAlive stateM sixtyThree)
 
 -- | A server whose notices of dropped connections wait for the test to send
 -- them.
@@ -145,20 +158,40 @@ timed action = do
 -- | Connects a client, has it create a room and then leave in the given way,
 -- and reports the exception that ended its connection handler, if any.
 handlerFailureAfter :: (WS.Connection -> IO ()) -> IO (Maybe String)
-handlerFailureAfter leave = do
-  server <- newApp
+handlerFailureAfter leave =
+  newApp >>= \server ->
+    handlerFailureIn server $ \port awaitEnd -> do
+      withClient port $ \conn -> createRoom conn >> leave conn
+      awaitEnd
+
+-- | Runs the action against the server, and reports the exception that ended
+-- the first connection handler to end. The action says when to wait for that.
+handlerFailureIn :: Application -> (Port -> IO (Maybe String) -> IO (Maybe String)) -> IO (Maybe String)
+handlerFailureIn server action = do
   ended <- newEmptyMVar
   let observed request respond = do
         result <- try (server request respond)
         putMVar ended (either (Just . showException) (const Nothing) result)
         either throwIO pure result
-  withApplication (pure observed) $ \port -> do
-    withClient port $ \conn -> createRoom conn >> leave conn
-    timeout 5000000 (takeMVar ended)
-      >>= maybe (fail "timed out waiting for the handler to end") pure
+  withApplication (pure observed) $ \port ->
+    action port $
+      timeout 10000000 (takeMVar ended)
+        >>= maybe (fail "timed out waiting for the handler to end") pure
   where
     showException :: SomeException -> String
     showException = show
+
+-- | Reads what is left on the socket, and says whether it then turns out to
+-- have been closed.
+closedByServer :: WS.Connection -> IO Bool
+closedByServer conn = isJust <$> timeout 5000000 (drain `catches` closed)
+  where
+    drain = WS.receiveDataMessage conn >> drain
+    -- Only these, so that running out of time is not taken for being closed.
+    closed =
+      [ Handler (\(_ :: WS.ConnectionException) -> pure ()),
+        Handler (\(_ :: IOException) -> pure ())
+      ]
 
 -- | Says goodbye with a close frame and waits for the server to answer it.
 closeCleanly :: WS.Connection -> IO ()
@@ -388,6 +421,29 @@ spec = describe "app" $ do
           closeCleanly grace
           timeout 5000000 (takeMVar waiting) `shouldReturn` Just ()
           nothingBefore ada
+
+  describe "a client that stops answering" $ do
+    -- A client of this library only answers pings while it is reading, so one
+    -- which is not read from is like a phone which has lost its signal.
+    it "is taken to have left, keeping its seat, and can come back" $ do
+      (_, server) <- newServerKeeping impatient (afterDelay (CpuDelay 0)) (noticeAfter (NoticeDelay 0))
+      testWithApplication (pure server) $ \port ->
+        withPair port $ \_ (graceId, token) ada grace -> do
+          disconnectedIn ada `shouldReturn` [graceId]
+          withClient port $ \again -> do
+            snapshot <- resume token "tab-2" False "Resumed" again
+            requireField "connId" snapshot `shouldReturn` graceId
+            seats <- requireField "seats" snapshot :: IO [Value]
+            mapMaybe (field "connId") seats `shouldContain` [graceId]
+            disconnectedIn ada `shouldReturn` []
+          -- The server has closed the socket, which is what makes a client that
+          -- is still there after all connect again.
+          closedByServer grace `shouldReturn` True
+
+    it "ends its handler normally" $ do
+      (_, server) <- newServerKeeping impatient (afterDelay (CpuDelay 0)) noNotices
+      handlerFailureIn server (\port awaitEnd -> withClient port $ \conn -> createRoom conn >> awaitEnd)
+        `shouldReturn` Nothing
 
   describe "CPU seats" $ do
     it "play without being asked, sending the person only their own hand" $

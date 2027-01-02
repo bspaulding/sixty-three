@@ -10,6 +10,7 @@ import GamePlayer exposing (GamePlayer(..))
 import GameState exposing (GameState)
 import Json.Encode as E
 import Main exposing (Model, Msg(..), step)
+import Team exposing (Team(..))
 import Test exposing (..)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
@@ -46,6 +47,15 @@ againstOneCpu =
 playing : Model
 playing =
     inRoom (Just againstOneCpu)
+
+
+won : Model
+won =
+    let
+        summary =
+            againstOneCpu.summary
+    in
+    inRoom (Just { againstOneCpu | summary = { summary | winner = Just TeamOneThree } })
 
 
 {-| A fifth in the room, who has no seat in the game.
@@ -115,6 +125,13 @@ all =
                             [ within "presence-two" [ "Grace", "disconnected" ]
                             , within "presence-three" [ "connected" ]
                             , waits 1
+                            ]
+            , test "does not wait once the game is won" <|
+                \_ ->
+                    disconnected [ "two" ] won
+                        |> Expect.all
+                            [ within "presence-two" [ "disconnected" ]
+                            , waits 0
                             ]
             , test "is shown to a watcher, for all who play" <|
                 \_ -> statuses 3 watching

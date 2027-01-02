@@ -28,15 +28,16 @@ badge disconnected connId =
         ]
 
 
-{-| The other people playing a game under way, and whether it is waiting for one
-of them.
+{-| The other people playing a game, and whether it is waiting for one of them.
+Once it is won there is nothing left to wait with.
 -}
 roster :
     { players : List ( ConnId, String )
     , disconnected : List ConnId
+    , won : Bool
     }
     -> Html msg
-roster { players, disconnected } =
+roster { players, disconnected, won } =
     let
         person ( connId, name ) =
             li [ id ("presence-" ++ connId) ]
@@ -48,7 +49,7 @@ roster { players, disconnected } =
     else
         div []
             [ ul [ class "roster" ] (List.map person players)
-            , if List.any (\( connId, _ ) -> List.member connId disconnected) players then
+            , if not won && List.any (\( connId, _ ) -> List.member connId disconnected) players then
                 p [ class "presence-waiting" ] [ text "The game waits for anyone disconnected." ]
 
               else
