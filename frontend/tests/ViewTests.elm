@@ -197,7 +197,7 @@ discardPhase =
         [ test "asks a player with more than six cards to select some" <|
             \_ ->
                 Expect.all
-                    [ shows "click on cards to select them"
+                    [ shows "select cards to discard or pass"
                     , click "discard-cards" DiscardSelected
                     , click "pass-cards" PassSelected
                     , render >> Query.find [ byId "trump-suit" ] >> Query.has [ Selector.text "Clubs" ]
