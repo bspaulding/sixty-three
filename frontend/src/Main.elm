@@ -694,7 +694,7 @@ cardRanksViewItem trump card =
 
 setNameView : Model -> Html Msg
 setNameView model =
-    div []
+    div [ class "entry" ]
         [ text "Enter a name:"
         , input [ type_ "text", id "player-name", name "name", value model.tempName, onInput TempNameChanged ] []
         , button [ id "submit-player-name", onClick SubmitName ] [ text "Submit" ]
@@ -703,7 +703,7 @@ setNameView model =
 
 createOrJoinRoomView : Model -> Html Msg
 createOrJoinRoomView model =
-    div []
+    div [ class "entry" ]
         [ button [ id "create-room", onClick CreateRoom ] [ text "Create A Room" ]
         , input [ type_ "text", name "room-id", placeholder "Enter a Room ID", value model.tempRoomId, onInput TempRoomIdChanged ] []
         , button [ id "join-room", onClick JoinRoom ] [ text "Join Room" ]
@@ -990,16 +990,18 @@ roundView model player state =
                                       else
                                         div [] [ text ("waiting for " ++ playerName model state.playerInControl ++ " to play a card.") ]
                                     , div [ class "winning-player" ] [ finishedTrickView model state ]
-                                    , cardsInPlayView player cardsInPlay
+                                    , div [ class "table-area" ]
+                                        [ cardsInPlayView player cardsInPlay
+                                        , button [ class "show-card-values", onClick (ToggleModal CardRanksModal) ] [ text "Show Card Values" ]
+                                        ]
                                     , modal (isModalOpen CardRanksModal model) (ToggleModal CardRanksModal) [ cardRanksView ]
-                                    , button [ onClick (ToggleModal CardRanksModal) ] [ text "Show Card Values" ]
                                     ]
 
                             else
                                 div [] [ text "you have discarded! waiting for everyone else..." ]
 
                           else
-                            div [] [ text "click on cards to select them" ]
+                            div [] [ text "select cards to discard or pass" ]
                            ]
 
           else if state.playerInControl == player then
@@ -1071,8 +1073,8 @@ selectTrumpForm : Html Msg
 selectTrumpForm =
     div []
         [ text "Congrats, you won the bid!"
-        , div []
-            [ text "Please select a trump suit:"
+        , div [ class "trump-choices" ]
+            [ span [] [ text "Please select a trump suit:" ]
             , button [ id "select-trump-hearts", onClick (TakeGameAction (PickTrump Hearts)) ] [ text "Hearts" ]
             , button [ id "select-trump-diamonds", onClick (TakeGameAction (PickTrump Diamonds)) ] [ text "Diamonds" ]
             , button [ id "select-trump-clubs", onClick (TakeGameAction (PickTrump Clubs)) ] [ text "Clubs" ]
@@ -1124,7 +1126,7 @@ playerName_ playersByConnId gamePlayersByConnId player =
 
 bidFormView : Maybe Int -> Html Msg
 bidFormView tempBid =
-    div []
+    div [ class "bid-form" ]
         [ span [] [ text "Enter Bid: " ]
         , input
             [ type_ "number"
@@ -1139,7 +1141,7 @@ bidFormView tempBid =
 
 
 cardBackView =
-    div [ class "card" ] [ text Card.unicardBack ]
+    div [ class "card card-back" ] [ text Card.unicardBack ]
 
 
 cardElement : List (Attribute msg) -> Card -> Html msg
@@ -1157,8 +1159,10 @@ cardElement attributes card =
 roomView : WSMessage.RoomId -> Model -> Html Msg
 roomView roomId model =
     div []
-        [ div [] [ roomDescription roomId model ]
-        , leaveView model
+        [ div [ class "room-header" ]
+            [ div [] [ roomDescription roomId model ]
+            , leaveView model
+            ]
         , departedView model
         , seatView model
         ]

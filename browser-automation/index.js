@@ -19,6 +19,12 @@ const {
   isInReach,
   unreachableCards,
 } = require("./hand");
+const {
+  ACTIONS,
+  readLayout,
+  problemsIn,
+  readCardValues,
+} = require("./layout");
 
 // Override when the app is served elsewhere, e.g. by the backend itself.
 const APP_URL = process.env.APP_URL ?? "http://localhost:3001";
@@ -92,7 +98,7 @@ const PHASE_MARKERS = [
   ["bid", "Enter Bid:"],
   ["waitTrump", "waiting on trump to be selected"],
   ["pickTrump", "Please select a trump suit"],
-  ["discard", "click on cards to select them"],
+  ["discard", "select cards to discard or pass"],
   ["waitDiscard", "you have discarded"],
   ["play", "tap a card, then confirm to play it"],
   ["waitPlay", "to play a card"],
@@ -148,7 +154,13 @@ async function failure(players, expected, actual) {
 const privacy = { leaks: [], checked: { State: 0, Resumed: 0 } };
 
 // How often the layout checks ran on a phone, so that they were not vacuous.
-const onPhones = { largestHands: 0, confirmations: 0 };
+const onPhones = {
+  largestHands: 0,
+  confirmations: 0,
+  tables: 0,
+  cardValues: 0,
+  actions: new Set(),
+};
 const isPhone = (page) => page.viewportSize().width < DESKTOP.width;
 
 // No message may have held another player's cards, and no card may be in two
@@ -172,6 +184,48 @@ async function assertNoLeaks(players) {
   }
 }
 
+// On a phone nothing scrolls sideways, everything can be tapped, what moves the
+// game on is on screen, and the hand does not cover the table.
+async function assertFitsPhone(player) {
+  if (!isPhone(player.page)) return;
+  const layout = await readLayout(player.page);
+  const problems = problemsIn(layout);
+  if (problems.length > 0) {
+    throw await failure(
+      [player],
+      "a screen which works on a phone",
+      problems.join("; ")
+    );
+  }
+  layout.actions.forEach((id) => onPhones.actions.add(id));
+  if (layout.table) onPhones.tables += 1;
+}
+
+const assertFitPhones = (players) =>
+  players.reduce(async (previous, player) => {
+    await previous;
+    await assertFitsPhone(player);
+  }, Promise.resolve());
+
+// The card values are legible, fit the screen, and can be closed.
+async function assertCardValuesReadable(player) {
+  const { page } = player;
+  if (!isPhone(page) || onPhones.cardValues > 0) return;
+  await page.click(".show-card-values");
+  await page.waitForSelector(".card-ranks-view");
+  const { contrast, onScreen } = await readCardValues(page);
+  if (contrast < 128 || !onScreen) {
+    throw await failure(
+      [player],
+      "the card values to be legible and on screen",
+      `their contrast is ${contrast} and they are on screen: ${onScreen}`
+    );
+  }
+  await assertFitsPhone(player);
+  await page.click(".modal-close");
+  onPhones.cardValues += 1;
+}
+
 async function assertNoSideScroll(players) {
   const scrolling = await Promise.all(
     players.map((p) => scrollsSideways(p.page))
@@ -189,6 +243,7 @@ async function assertNoSideScroll(players) {
 async function assertNoErrors(players) {
   await assertNoLeaks(players);
   await assertNoSideScroll(players);
+  await assertFitPhones(players);
   const views = await Promise.all(players.map((p) => snapshot(p.page)));
   const bad = views.findIndex((view) => view.errors.length > 0);
   if (bad >= 0) {
@@ -413,6 +468,7 @@ async function popToConfirm(player, cardId, hand) {
       `it sent ${sent.slice(before).join("; ")}`
     );
   }
+  await assertFitsPhone(player);
   if (isPhone(page)) onPhones.confirmations += 1;
 }
 
@@ -428,6 +484,8 @@ async function playMove(player, view) {
   return move(
     `played ${cardId}`,
     async () => {
+      await assertFitsPhone(player);
+      await assertCardValuesReadable(player);
       await popToConfirm(player, cardId, view.hand);
       await player.page.click("#confirm-play");
     },
@@ -670,6 +728,7 @@ async function swapSeats(players) {
   const { page } = players[players.length - 1];
   await assertSeated(players, PLAYER_NAMES);
   await page.click("#seat-2");
+  await assertFitPhones(players);
   await page.click("#seat-3");
   await assertSeated(players, SEATING);
   await assertNoErrors(players);
@@ -715,22 +774,30 @@ async function assertOutOfRoom(player, how) {
   }
 }
 
+// Opens the dialog, which must itself work on a phone.
+async function askToLeave(player) {
+  await player.page.click("#leave-game");
+  await player.page.waitForSelector("#confirm-leave");
+  await assertFitsPhone(player);
+}
+
 // Asking to leave and then staying must change nothing.
 async function cancelLeaving(player) {
   const before = await screenOf(player.page);
-  await player.page.click("#leave-game");
+  await askToLeave(player);
   await player.page.click("#cancel-leave");
   await assertRestored(player, before, "decided not to leave");
 }
 
 async function leaveRoom(player) {
-  await player.page.click("#leave-game");
+  await askToLeave(player);
   await player.page.click("#confirm-leave");
   await assertOutOfRoom(player, "left");
 }
 
 async function enterRoom(player, roomId) {
   await player.page.fill('input[name="room-id"]', roomId);
+  await assertFitsPhone(player);
   await player.page.click("#join-room");
   await player.page.waitForSelector("#room-id");
 }
@@ -758,6 +825,7 @@ async function assertLeavingBeforeStart(players, roomId) {
   const [host, , , last] = players;
   const names = players.map(({ name }) => name);
   await assertSeated(players, names);
+  await assertFitPhones(players);
   await cancelLeaving(last);
   await leaveRoom(last);
   const gone = await eventually(
@@ -1100,6 +1168,7 @@ async function assertLeaving(browser) {
   if (!(await shows(leaver.page, "No room with id"))) {
     throw await failure([leaver], "the room to be gone", "it is not");
   }
+  await assertFitsPhone(leaver);
   console.log("the room was dropped once everyone had left it");
 
   await Promise.all(players.map((p) => p.context.close()));
@@ -1372,10 +1441,15 @@ async function playGame(game, moves = 0, lastMoveAt = Date.now()) {
 
 // ---- Setup ----
 
-async function signIn(page, name, roomId) {
+async function signIn(player, name, roomId) {
+  const { page } = player;
   await page.goto(APP_URL);
+  await page.waitForSelector("#player-name");
+  await assertFitsPhone(player);
   await page.fill("#player-name", name);
   await page.click("#submit-player-name");
+  await page.waitForSelector("#create-room");
+  await assertFitsPhone(player);
 
   if (roomId) {
     await page.fill('input[name="room-id"]', roomId);
@@ -1393,7 +1467,7 @@ async function joinPlayer(browser, name, roomId) {
   await context.addInitScript(trackSockets);
   const player = { name, context, ...(await openTab(context)) };
   try {
-    return { player, roomId: await signIn(player.page, name, roomId) };
+    return { player, roomId: await signIn(player, name, roomId) };
   } catch (error) {
     const expected = `to ${roomId ? "join" : "create"} a room at ${APP_URL}`;
     throw await failure([player], expected, `it failed: ${reasonOf(error)}`);
@@ -1453,11 +1527,18 @@ async function main() {
     if (State === 0 || Resumed === 0) {
       throw new TestFailure("no game states were checked for other cards");
     }
-    if (onPhones.largestHands === 0 || onPhones.confirmations === 0) {
+    const unseen = ACTIONS.filter((id) => !onPhones.actions.has(id));
+    const { actions, ...counts } = onPhones;
+    if (Object.values(counts).includes(0) || unseen.length > 0) {
       throw new TestFailure(
-        `the phone layout was not checked: ${JSON.stringify(onPhones)}`
+        `the phone layout was not checked: ${JSON.stringify(counts)}, ` +
+          `never saw: ${unseen.join(", ")}`
       );
     }
+    console.log(
+      `checked ${actions.size} actions, ${counts.tables} tables and ` +
+        "the card values on phones"
+    );
     console.log(
       `checked ${onPhones.largestHands} hands of ${LARGEST_HAND} and ` +
         `${onPhones.confirmations} confirmations on phones`
