@@ -2,7 +2,7 @@ module ServerState where
 
 import Control.Monad (guard)
 import Data.Char (toLower)
-import Data.List (find, intercalate)
+import Data.List (find, intercalate, sort)
 import qualified Data.Map as Map
 import qualified Data.Maybe as Maybe
 import qualified Data.Set as Set
@@ -27,6 +27,18 @@ type TabId = String
 -- | Marks one change to one game. No two changes share a revision, even across
 -- rooms which have had the same code.
 newtype Revision = Revision Int
+  deriving (Eq, Show)
+
+-- | Marks one loss of a socket, so that whatever was put off because of it can
+-- tell that it is out of date. No two share a number.
+newtype Drop = Drop Int
+  deriving (Eq, Show)
+
+-- | How far a connection with no socket has got towards being shown as
+-- disconnected. Brief drops are not shown.
+data Absence
+  = Unnoticed Drop
+  | Noticed
   deriving (Eq, Show)
 
 -- | What the server needs to know of the game it hosts.
@@ -75,7 +87,8 @@ data ServerState a = ServerState
     seatsByRoom :: Map.Map RoomId [Seat],
     sessions :: Map.Map Token Session,
     -- | Connections with no socket, which keep their place until resumed.
-    away :: Set.Set ConnId
+    away :: Map.Map ConnId Absence,
+    lastDrop :: Drop
   }
   deriving (Eq, Show)
 
@@ -107,7 +120,8 @@ newServerState =
       departures = Map.empty,
       seatsByRoom = Map.empty,
       sessions = Map.empty,
-      away = Set.empty
+      away = Map.empty,
+      lastDrop = Drop 0
     }
 
 addClient :: Client conn -> ServerStateWS conn a -> ServerStateWS conn a
@@ -205,9 +219,55 @@ disconnect sid s = maybe s leave (attachedConnId sid s)
     leave connId
       | isResumable connId (serverState s) =
           mapServerState
-            (\state -> state {away = Set.insert connId (away state)})
+            (markAway connId)
             s {clientsById = Map.delete connId (clientsById s)}
       | otherwise = forget connId s
+
+markAway :: ConnId -> ServerState a -> ServerState a
+markAway connId s =
+  s {away = Map.insert connId (Unnoticed next) (away s), lastDrop = next}
+  where
+    next = following (lastDrop s)
+    following (Drop number) = Drop (number + 1)
+
+-- | The drops which a change has started.
+newDrops :: ServerState a -> ServerState a -> [(ConnId, Drop)]
+newDrops before after =
+  [ (connId, started)
+    | (connId, Unnoticed started) <- Map.toList (away after),
+      Map.lookup connId (away before) /= Just (Unnoticed started)
+  ]
+
+-- | Tells the room of a dropped connection, unless it has come back since, even
+-- if it has then dropped again.
+noticeDrop :: ConnId -> Drop -> ServerStateWS conn a -> (ServerStateWS conn a, Outputs conn view)
+noticeDrop connId started s
+  | Map.lookup connId (away (serverState s)) /= Just (Unnoticed started) = (s, [])
+  | otherwise = (s {serverState = noticed}, deliver s told)
+  where
+    noticed = (serverState s) {away = Map.insert connId Noticed (away (serverState s))}
+    told = maybe [] (`connectionsChanged` noticed) (getRoomId connId noticed)
+
+-- | The members of a room who are shown as disconnected.
+getDisconnected :: RoomId -> ServerState a -> [ConnId]
+getDisconnected roomId s = sort (filter noticed (getRoomConnIds roomId s))
+  where
+    noticed connId = Map.lookup connId (away s) == Just Noticed
+
+-- | Tells everyone in the room who is disconnected.
+connectionsChanged :: RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
+connectionsChanged roomId s =
+  broadcast (SocketResponse.ConnectionsChanged (getDisconnected roomId s)) roomId s
+
+-- | What one who has just been shown a room is told of its connections. Being
+-- there is taken for granted, so there is only something to say if someone is
+-- not.
+connectionsFor :: ConnId -> RoomId -> ServerState a -> [(ConnId, SocketResponse.SocketResponse view)]
+connectionsFor connId roomId s =
+  [ (connId, SocketResponse.ConnectionsChanged disconnected)
+    | let disconnected = getDisconnected roomId s,
+      not (null disconnected)
+  ]
 
 snapshot :: (ConnId -> a -> view) -> ConnId -> ServerState a -> SocketResponse.Snapshot view
 snapshot view connId s =
@@ -248,14 +308,23 @@ resumeSession view client (ResumeRequest token_ tab isReconnect) s =
             ]
           claim state =
             state
-              { away = Set.delete connId (away state),
+              { away = Map.delete connId (away state),
                 sessions = Map.insert token_ (Session connId (Just tab)) (sessions state)
               }
           attached =
             mapServerState
               claim
               cleared {clientsById = Map.insert connId client (clientsById cleared)}
-       in (attached, displaced ++ [(client, SocketResponse.Resumed (snapshot view connId (serverState attached)))])
+          attachedState = serverState attached
+          -- Others only need telling if they were told that it had gone.
+          connections room
+            | Map.lookup connId (away (serverState cleared)) == Just Noticed = connectionsChanged room attachedState
+            | otherwise = connectionsFor connId room attachedState
+       in ( attached,
+            displaced
+              ++ [(client, SocketResponse.Resumed (snapshot view connId attachedState))]
+              ++ deliver attached (maybe [] connections (getRoomId connId attachedState))
+          )
 
 -- | Applies one request from a socket, returning what to send to which sockets.
 handleRequest ::
@@ -428,6 +497,7 @@ welcome view connId roomId s =
   (connId, SocketResponse.JoinedRoom roomId (getRoomPlayerNames roomId s) (getDepartures roomId s))
     : filter ((== connId) . fst) (seatMessages roomId s)
     ++ [(connId, SocketResponse.State (view connId roomState)) | Just roomState <- [getStateInRoom roomId s]]
+    ++ connectionsFor connId roomId s
 
 -- | Tells everyone in the room who sits where. Seats only change before the
 -- game, so there is nothing to tell once it has started.
@@ -481,7 +551,7 @@ serverStateReducer game g s connId r =
             let nextServerState = setStateInRoom roomId roomState (setSeats roomId seats s)
              in (nextServerState, broadcastState (gameView game) roomState roomId nextServerState)
        in canInitRoom roomId connId s
-            >> seatsToStartWith (away s) (`playerName` s) (getSeats roomId s)
+            >> seatsToStartWith (Map.keysSet (away s)) (`playerName` s) (getSeats roomId s)
             >>= start
     LeaveRoom roomId_ ->
       let roomId = map toLower roomId_
