@@ -93,7 +93,8 @@ app (CpuSchedule later) (NoticeSchedule noticeLater) keepAlive queueLimit stateM
     heed client@(socketId, _) msg =
       case (decode msg :: Maybe (SocketRequest action)) of
         Just socketRequest -> do
-          print socketRequest
+          -- Cut short, as it is as long as the client cares to make it.
+          putStrLn (take 200 (show socketRequest))
           -- Giving up on the client must not stop a change half way,
           -- with some told of it and the state as it was.
           uninterruptibleMask_ . change $ \state -> do
